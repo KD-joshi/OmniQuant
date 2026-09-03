@@ -2,7 +2,7 @@
 
 **Turning data into decisions.** A professional quantitative suite for modeling risk, pricing derivatives, and generating technical insights. 
 
-🚀 **Live Demo:** [https://omniquant-7h4n.onrender.com/](https://omniquant-7h4n.onrender.com/)
+🚀 **Live Access:** [https://omni-quant-analyst.vercel.app/](https://omni-quant-analyst.vercel.app/)
 
 ---
 
@@ -29,7 +29,7 @@ An algorithmic screener that fetches live, localized market data and computes fo
 - **Backend:** Python, FastAPI, NumPy, Pandas, SciPy, yfinance
 - **AI Integration:** Groq API / Google Generative AI
 - **Frontend:** Vanilla JS, CSS3 (CSS Grid, Glassmorphism design), HTML5
-- **Deployment:** Render (Python 3.11 Environment)
+- **Deployment:** Vercel (Python Serverless + Edge Network)
 
 ## 💻 Local Setup
 
@@ -43,7 +43,7 @@ An algorithmic screener that fetches live, localized market data and computes fo
    ```bash
    python3 -m venv venv
    source venv/bin/activate
-   pip install -r backend/requirements.txt
+   pip install -r requirements.txt
    ```
 
 3. **Configure Environment Variables:**
@@ -59,12 +59,12 @@ An algorithmic screener that fetches live, localized market data and computes fo
    ```
    Navigate to `http://localhost:8001` in your browser.
 
-## 🌐 Deployment (Render)
+## 🌐 Deployment (Vercel)
 
-This application is configured for seamless deployment on Render:
-- **Build Command:** `pip install -r backend/requirements.txt`
-- **Start Command:** `uvicorn backend.main:app --host 0.0.0.0 --port $PORT`
-- **Python Version:** Forced to `3.11.4` via `.python-version` to ensure wheel compatibility for data science packages.
+This application is configured for serverless deployment on Vercel:
+- **`vercel.json`** handles routing the `/api/*` requests directly to the Python backend (`api/index.py`).
+- The frontend is served statically by Vercel's high-speed Edge CDN.
+- **Python Version:** Forced to `3.12` via `.python-version` to ensure compatibility with Vercel's Lambda runtimes.
 
 ---
 *Disclaimer: This is a quantitative prediction tool based on past performance and theoretical models. Trade at your own risk.*
