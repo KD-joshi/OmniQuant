@@ -1,7 +1,5 @@
 from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.staticfiles import StaticFiles
-from fastapi.responses import FileResponse
 from pydantic import BaseModel
 import numpy as np
 import os
@@ -181,19 +179,10 @@ def simulate(req: SimulationRequest):
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
 
-# --- Serve Frontend Statically ---
-frontend_path = os.path.join(os.path.dirname(__file__), '..', 'frontend')
-
 from fastapi import Response, status
 
 @app.get("/api/ping")
 @app.head("/api/ping")
 async def ping():
-    """Lightweight endpoint for uptime monitoring (cron jobs)"""
+    """Lightweight endpoint for uptime monitoring"""
     return Response(status_code=status.HTTP_204_NO_CONTENT)
-
-@app.get("/")
-async def serve_index():
-    return FileResponse(os.path.join(frontend_path, 'index.html'))
-
-app.mount("/", StaticFiles(directory=frontend_path, html=True), name="frontend")
