@@ -3,3 +3,6 @@ venv/
 __pycache__/
 *.pyc
 .DS_Store
+omniquant_documentation.md
+omniquant_quantitative_theory.md
+omniquant_frontend_revamp_plan.md

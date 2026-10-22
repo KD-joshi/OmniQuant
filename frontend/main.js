@@ -189,6 +189,522 @@ btnCancelCustomDist.addEventListener('click', () => {
     }
 });
 
+// ========================================================
+// PORTFOLIO CSV PARSING ENGINE (DEDICATED PARSER CLASSES)
+// ========================================================
+
+// RFC4180 compliant CSV line tokenizer (handles quoted fields with commas)
+function tokenizeCSVLine(line) {
+    const result = [];
+    let cur = '';
+    let inQuotes = false;
+    for (let i = 0; i < line.length; i++) {
+        const char = line[i];
+        if (char === '"') {
+            if (inQuotes && line[i + 1] === '"') {
+                cur += '"';
+                i++;
+            } else {
+                inQuotes = !inQuotes;
+            }
+        } else if (char === ',' && !inQuotes) {
+            result.push(cur.trim());
+            cur = '';
+        } else {
+            cur += char;
+        }
+    }
+    result.push(cur.trim());
+    return result;
+}
+
+// Known mapping for Indian blue-chips / company names to NSE symbols
+const KNOWN_INDIAN_NAME_MAP = {
+    'RELIANCE INDUSTRIES': 'RELIANCE.NS',
+    'RELIANCE': 'RELIANCE.NS',
+    'TATA CONSULTANCY SERVICES': 'TCS.NS',
+    'TCS': 'TCS.NS',
+    'INFOSYS': 'INFY.NS',
+    'INFY': 'INFY.NS',
+    'HDFC BANK': 'HDFCBANK.NS',
+    'ICICI BANK': 'ICICIBANK.NS',
+    'STATE BANK OF INDIA': 'SBIN.NS',
+    'SBI': 'SBIN.NS',
+    'BHARTI AIRTEL': 'BHARTIARTL.NS',
+    'LARSEN & TOUBRO': 'LT.NS',
+    'L&T': 'LT.NS',
+    'ITC': 'ITC.NS',
+    'KOTAK MAHINDRA BANK': 'KOTAKBANK.NS',
+    'HINDUSTAN UNILEVER': 'HINDUNILVR.NS',
+    'AXIS BANK': 'AXISBANK.NS',
+    'BAJAJ FINANCE': 'BAJFINANCE.NS',
+    'ASIAN PAINTS': 'ASIANPAINT.NS',
+    'MARUTI SUZUKI': 'MARUTI.NS',
+    'TATA MOTORS': 'TATAMOTORS.NS',
+    'SUN PHARMA': 'SUNPHARMA.NS',
+    'TITAN COMPANY': 'TITAN.NS',
+    'TITAN': 'TITAN.NS',
+    'WIPRO': 'WIPRO.NS',
+    'NTPC': 'NTPC.NS',
+    'POWER GRID': 'POWERGRID.NS',
+    'TATA STEEL': 'TATASTEEL.NS'
+};
+
+// Clean and normalize ticker symbols
+function normalizeTickerSymbol(raw, isIndianBroker = false) {
+    if (!raw) return '';
+    let symbol = raw.trim().toUpperCase();
+    symbol = symbol.replace(/^["'\[]+|["'\]]+$/g, '');
+    
+    // Ignore summary lines, headers, or empty rows
+    if (!symbol || /^(TOTAL|GRAND TOTAL|SUBTOTAL|NET|SUMMARY|PORTFOLIO TOTAL)$/i.test(symbol)) {
+        return '';
+    }
+
+    // Strip exchange prefixes like NSE: or BSE:
+    if (symbol.startsWith('NSE:') || symbol.startsWith('BSE:')) {
+        symbol = symbol.substring(4);
+    }
+
+    // Clean common Indian company abbreviations
+    const cleanName = symbol.replace(/\s+(LTD|LIMITED|PVT|CORP|INC)\.?$/i, '').trim();
+    if (KNOWN_INDIAN_NAME_MAP[cleanName]) {
+        return KNOWN_INDIAN_NAME_MAP[cleanName];
+    }
+
+    // If it comes from an Indian broker (Zerodha/Groww) and is a clean alphabetic symbol without dot
+    if (isIndianBroker) {
+        if (/^[A-Z0-9&]{2,15}$/.test(symbol) && !symbol.includes('.') && !symbol.includes('-') && !symbol.startsWith('^')) {
+            return symbol + '.NS';
+        }
+    }
+    return symbol;
+}
+
+// Clean numeric amounts (strips currency signs ₹, $, commas, extra spaces)
+function cleanNumericAmount(raw) {
+    if (raw === undefined || raw === null) return 0;
+    const str = String(raw).replace(/[₹$,\s]/g, '').trim();
+    const val = parseFloat(str);
+    return isNaN(val) ? 0 : Math.abs(val);
+}
+
+// Base CSV Parser Strategy
+class BaseCSVParser {
+    canParse(headers) {
+        throw new Error("canParse must be implemented");
+    }
+    parse(rows, headers) {
+        throw new Error("parse must be implemented");
+    }
+}
+
+// 1. Zerodha Kite Parser
+class ZerodhaKiteParser extends BaseCSVParser {
+    constructor() {
+        super();
+        this.name = "Zerodha Kite";
+    }
+
+    canParse(headers) {
+        const h = headers.map(s => s.toLowerCase().trim());
+        const hasInstrument = h.some(col => col === 'instrument' || col === 'symbol' || col === 'trading symbol');
+        const hasQty = h.some(col => col.startsWith('qty') || col === 'quantity');
+        const hasCost = h.some(col => col.includes('avg') || col.includes('cost') || col.includes('price') || col.includes('cur. val') || col.includes('cur val'));
+        return hasInstrument && (hasQty || hasCost);
+    }
+
+    parse(rows, headers) {
+        const h = headers.map(s => s.toLowerCase().trim());
+        const instIdx = h.findIndex(col => col === 'instrument' || col === 'symbol' || col === 'trading symbol');
+        const qtyIdx = h.findIndex(col => col.startsWith('qty') || col === 'quantity');
+        const costIdx = h.findIndex(col => col.includes('avg') || col.includes('cost'));
+        const curValIdx = h.findIndex(col => col === 'cur. val' || col === 'cur val' || col === 'current value');
+
+        const items = [];
+        for (const row of rows) {
+            if (instIdx < 0 || !row[instIdx]) continue;
+            const ticker = normalizeTickerSymbol(row[instIdx], true);
+            if (!ticker) continue;
+
+            let amount = 0;
+            const qty = qtyIdx >= 0 ? cleanNumericAmount(row[qtyIdx]) : 0;
+            const cost = costIdx >= 0 ? cleanNumericAmount(row[costIdx]) : 0;
+
+            if (qty > 0 && cost > 0) {
+                amount = qty * cost;
+            } else if (curValIdx >= 0) {
+                amount = cleanNumericAmount(row[curValIdx]);
+            }
+
+            if (amount <= 0) amount = 10000;
+            items.push({ ticker, amount: Math.round(amount * 100) / 100 });
+        }
+        return items;
+    }
+}
+
+// 2. Groww Parser
+class GrowwParser extends BaseCSVParser {
+    constructor() {
+        super();
+        this.name = "Groww";
+    }
+
+    canParse(headers) {
+        const h = headers.map(s => s.toLowerCase().trim());
+        const hasStockName = h.some(col => col.includes('stock name') || col.includes('instrument name') || col.includes('company name') || col === 'isin');
+        const hasValue = h.some(col => col.includes('invested value') || col.includes('invested') || col.includes('current value') || col.includes('average price') || col.includes('avg price'));
+        return hasStockName && hasValue;
+    }
+
+    parse(rows, headers) {
+        const h = headers.map(s => s.toLowerCase().trim());
+        let symbolIdx = h.findIndex(col => col === 'symbol' || col === 'trading symbol');
+        if (symbolIdx < 0) {
+            symbolIdx = h.findIndex(col => col.includes('stock name') || col.includes('instrument name') || col.includes('company name'));
+        }
+
+        const investedIdx = h.findIndex(col => col.includes('invested value') || col === 'invested');
+        const curValIdx = h.findIndex(col => col.includes('current value') || col === 'current val');
+        const qtyIdx = h.findIndex(col => col === 'quantity' || col.startsWith('qty'));
+        const avgPriceIdx = h.findIndex(col => col.includes('average price') || col.includes('avg price'));
+
+        const items = [];
+        for (const row of rows) {
+            if (symbolIdx < 0 || !row[symbolIdx]) continue;
+            const ticker = normalizeTickerSymbol(row[symbolIdx], true);
+            if (!ticker) continue;
+
+            let amount = 0;
+            if (investedIdx >= 0 && row[investedIdx]) {
+                amount = cleanNumericAmount(row[investedIdx]);
+            } else if (qtyIdx >= 0 && avgPriceIdx >= 0) {
+                const q = cleanNumericAmount(row[qtyIdx]);
+                const p = cleanNumericAmount(row[avgPriceIdx]);
+                amount = q * p;
+            } else if (curValIdx >= 0) {
+                amount = cleanNumericAmount(row[curValIdx]);
+            }
+
+            if (amount <= 0) amount = 10000;
+            items.push({ ticker, amount: Math.round(amount * 100) / 100 });
+        }
+        return items;
+    }
+}
+
+// 3. Standard CSV Parser (Ticker, Amount)
+class StandardCSVParser extends BaseCSVParser {
+    constructor() {
+        super();
+        this.name = "Standard (Ticker, Amount)";
+    }
+
+    canParse(headers) {
+        const h = headers.map(s => s.toLowerCase().trim());
+        const hasTicker = h.some(col => col === 'ticker' || col === 'tickers' || col === 'symbol' || col === 'symbols' || col === 'stock' || col === 'stocks' || col === 'asset');
+        const hasAmount = h.some(col => col === 'amount' || col === 'investment' || col === 'invested' || col === 'value' || col === 'weight' || col === 'allocation' || col === 'qty' || col === 'shares');
+        return hasTicker && hasAmount;
+    }
+
+    parse(rows, headers) {
+        const h = headers.map(s => s.toLowerCase().trim());
+        const tickerIdx = h.findIndex(col => col === 'ticker' || col === 'tickers' || col === 'symbol' || col === 'symbols' || col === 'stock' || col === 'stocks' || col === 'asset');
+        const amountIdx = h.findIndex(col => col === 'amount' || col === 'investment' || col === 'invested' || col === 'value' || col === 'weight' || col === 'allocation' || col === 'qty' || col === 'shares');
+
+        const items = [];
+        for (const row of rows) {
+            if (tickerIdx < 0 || !row[tickerIdx]) continue;
+            const ticker = normalizeTickerSymbol(row[tickerIdx]);
+            if (!ticker) continue;
+
+            const amount = cleanNumericAmount(row[amountIdx]) || 10000;
+            items.push({ ticker, amount: Math.round(amount * 100) / 100 });
+        }
+        return items;
+    }
+}
+
+// 4. Single-Column Ticker List Parser (Fallback for Market Screener / Simple lists)
+class SingleColumnTickersParser extends BaseCSVParser {
+    constructor() {
+        super();
+        this.name = "Ticker List";
+    }
+
+    canParse(headers) {
+        const h = headers.map(s => s.toLowerCase().trim());
+        return h.some(col => col === 'ticker' || col === 'tickers' || col === 'symbol' || col === 'symbols' || col === 'stock' || col === 'stocks' || col === 'instrument');
+    }
+
+    parse(rows, headers) {
+        const h = headers.map(s => s.toLowerCase().trim());
+        const idx = h.findIndex(col => col === 'ticker' || col === 'tickers' || col === 'symbol' || col === 'symbols' || col === 'stock' || col === 'stocks' || col === 'instrument');
+        const items = [];
+        for (const row of rows) {
+            if (idx >= 0 && row[idx]) {
+                const ticker = normalizeTickerSymbol(row[idx]);
+                if (ticker) items.push({ ticker, amount: 10000 });
+            }
+        }
+        return items;
+    }
+}
+
+// Master CSV Portfolio Ingestion Engine
+class PortfolioCSVEngine {
+    constructor() {
+        this.parsers = [
+            new ZerodhaKiteParser(),
+            new GrowwParser(),
+            new StandardCSVParser(),
+            new SingleColumnTickersParser()
+        ];
+    }
+
+    parse(csvContent) {
+        const rawLines = csvContent.split(/\r?\n/).map(l => l.trim()).filter(l => l.length > 0);
+        if (rawLines.length === 0) {
+            return { success: false, error: "The uploaded CSV file is empty." };
+        }
+
+        // Look for header row within the first 6 lines (handles broker metadata lines)
+        let headerIdx = -1;
+        let detectedParser = null;
+        let headers = [];
+
+        for (let i = 0; i < Math.min(6, rawLines.length); i++) {
+            const candidateHeaders = tokenizeCSVLine(rawLines[i]);
+            for (const parser of this.parsers) {
+                if (parser.canParse(candidateHeaders)) {
+                    headerIdx = i;
+                    detectedParser = parser;
+                    headers = candidateHeaders;
+                    break;
+                }
+            }
+            if (detectedParser) break;
+        }
+
+        if (!detectedParser) {
+            const firstRowHeaders = tokenizeCSVLine(rawLines[0]);
+            return {
+                success: false,
+                error: "Unrecognized CSV format.",
+                detectedHeaders: firstRowHeaders
+            };
+        }
+
+        // Tokenize data rows
+        const dataRows = [];
+        for (let i = headerIdx + 1; i < rawLines.length; i++) {
+            const rowTokens = tokenizeCSVLine(rawLines[i]);
+            if (rowTokens.length >= 1) {
+                dataRows.push(rowTokens);
+            }
+        }
+
+        const parsedItems = detectedParser.parse(dataRows, headers);
+        if (parsedItems.length === 0) {
+            return {
+                success: false,
+                error: `Detected format as ${detectedParser.name}, but could not extract any valid ticker rows.`,
+                detectedHeaders: headers
+            };
+        }
+
+        return {
+            success: true,
+            parserName: detectedParser.name,
+            items: parsedItems
+        };
+    }
+}
+
+// Modal & CSV UI Controller Setup
+const csvGuideModal = document.getElementById('csv-guide-modal');
+const btnCloseCsvModal = document.getElementById('btn-close-csv-modal');
+const btnDismissCsvModal = document.getElementById('btn-dismiss-csv-modal');
+const btnDownloadSampleCsv = document.getElementById('btn-download-sample-csv');
+const csvDiagnosticBanner = document.getElementById('csv-diagnostic-banner');
+const csvDiagnosticMsg = document.getElementById('csv-diagnostic-msg');
+
+function showCsvGuideModal(errorDiagnostic = null) {
+    if (!csvGuideModal) return;
+    if (errorDiagnostic) {
+        if (csvDiagnosticBanner) csvDiagnosticBanner.classList.remove('hidden');
+        if (csvDiagnosticMsg) csvDiagnosticMsg.innerHTML = errorDiagnostic;
+    } else {
+        if (csvDiagnosticBanner) csvDiagnosticBanner.classList.add('hidden');
+        if (csvDiagnosticMsg) csvDiagnosticMsg.textContent = '';
+    }
+    csvGuideModal.classList.remove('hidden');
+}
+
+function hideCsvGuideModal() {
+    if (csvGuideModal) csvGuideModal.classList.add('hidden');
+}
+
+if (btnCloseCsvModal) btnCloseCsvModal.addEventListener('click', hideCsvGuideModal);
+if (btnDismissCsvModal) btnDismissCsvModal.addEventListener('click', hideCsvGuideModal);
+
+if (csvGuideModal) {
+    csvGuideModal.addEventListener('click', (e) => {
+        if (e.target === csvGuideModal) hideCsvGuideModal();
+    });
+}
+
+document.querySelectorAll('.btn-open-csv-guide').forEach(btn => {
+    btn.addEventListener('click', (e) => {
+        e.preventDefault();
+        showCsvGuideModal(null);
+    });
+});
+
+if (btnDownloadSampleCsv) {
+    btnDownloadSampleCsv.addEventListener('click', () => {
+        const sampleCSV = `Ticker,Amount\nRELIANCE.NS,50000\nTCS.NS,40000\nINFY.NS,35000\nHDFCBANK.NS,45000\nAAPL,30000\n`;
+        const blob = new Blob([sampleCSV], { type: 'text/csv;charset=utf-8;' });
+        const url = URL.createObjectURL(blob);
+        const link = document.createElement('a');
+        link.setAttribute('href', url);
+        link.setAttribute('download', 'omniquant_sample_portfolio.csv');
+        document.body.appendChild(link);
+        link.click();
+        document.body.removeChild(link);
+    });
+}
+
+// Setup Drop Zones for Portfolio Risk & Trade Insights
+function setupCsvDropZone(dropZoneId, fileInputId, statusBannerId, onParsedSuccess) {
+    const dropZone = document.getElementById(dropZoneId);
+    const fileInput = document.getElementById(fileInputId);
+    const statusBanner = document.getElementById(statusBannerId);
+
+    if (!dropZone || !fileInput) return;
+
+    dropZone.addEventListener('click', () => fileInput.click());
+
+    ['dragenter', 'dragover'].forEach(eventName => {
+        dropZone.addEventListener(eventName, (e) => {
+            e.preventDefault();
+            e.stopPropagation();
+            dropZone.classList.add('dragover');
+        });
+    });
+
+    ['dragleave', 'drop'].forEach(eventName => {
+        dropZone.addEventListener(eventName, (e) => {
+            e.preventDefault();
+            e.stopPropagation();
+            dropZone.classList.remove('dragover');
+        });
+    });
+
+    dropZone.addEventListener('drop', (e) => {
+        const files = e.dataTransfer.files;
+        if (files && files.length > 0) {
+            handleFile(files[0]);
+        }
+    });
+
+    fileInput.addEventListener('change', (e) => {
+        if (e.target.files && e.target.files.length > 0) {
+            handleFile(e.target.files[0]);
+            fileInput.value = '';
+        }
+    });
+
+    function handleFile(file) {
+        if (!file.name.toLowerCase().endsWith('.csv') && file.type && !file.type.includes('csv') && !file.type.includes('text')) {
+            showStatus('Please upload a valid .csv file.', false);
+            showCsvGuideModal(`<strong>File Type Error:</strong> "${file.name}" is not a CSV file. Please upload a .csv file.`);
+            return;
+        }
+
+        const reader = new FileReader();
+        reader.onload = (event) => {
+            const content = event.target.result;
+            const engine = new PortfolioCSVEngine();
+            const result = engine.parse(content);
+
+            if (result.success) {
+                showStatus(`✓ Detected ${result.parserName}: ${result.items.length} stocks imported.`, true);
+                onParsedSuccess(result);
+            } else {
+                showStatus(`⚠️ Format not recognized. Click for guide.`, false);
+                const detectedInfo = result.detectedHeaders && result.detectedHeaders.length > 0
+                    ? `Detected columns: <code>[${result.detectedHeaders.join(', ')}]</code>.<br>Please match one of the supported formats below or download the sample template.`
+                    : `Could not extract columns from this file.<br>Please match one of the supported formats below.`;
+                showCsvGuideModal(`<strong>${result.error}</strong><br>${detectedInfo}`);
+            }
+        };
+        reader.onerror = () => {
+            showStatus('Failed to read file from disk.', false);
+            showCsvGuideModal('An unexpected error occurred while reading the file from your computer.');
+        };
+        reader.readAsText(file);
+    }
+
+    function showStatus(msg, isSuccess) {
+        if (!statusBanner) return;
+        statusBanner.textContent = msg;
+        statusBanner.className = `csv-status-banner ${isSuccess ? 'success' : 'error'}`;
+        statusBanner.classList.remove('hidden');
+        if (!isSuccess) {
+            statusBanner.style.cursor = 'pointer';
+            statusBanner.onclick = () => showCsvGuideModal();
+        } else {
+            statusBanner.style.cursor = 'default';
+            statusBanner.onclick = null;
+        }
+    }
+}
+
+// Initialize Portfolio Risk CSV Ingestion
+setupCsvDropZone('portfolio-drop-zone', 'portfolio-csv-input', 'portfolio-csv-status', (result) => {
+    isCustomDistribution = true;
+    tickersInput.classList.add('hidden');
+    btnCustomizeDist.classList.add('hidden');
+    customAmountsContainer.classList.remove('hidden');
+    btnCancelCustomDist.classList.remove('hidden');
+    investmentInput.readOnly = true;
+    investmentInput.style.opacity = '0.7';
+
+    customAmountsContainer.innerHTML = '';
+
+    result.items.forEach(item => {
+        customAmountsContainer.appendChild(createTickerRow(item.ticker, item.amount));
+    });
+
+    const addBtn = document.createElement('button');
+    addBtn.type = 'button';
+    addBtn.textContent = '+ Add Ticker';
+    addBtn.className = 'secondary-btn';
+    addBtn.style.width = '100%';
+    addBtn.style.marginTop = '4px';
+    addBtn.addEventListener('click', () => {
+        customAmountsContainer.insertBefore(createTickerRow('', 0), addBtn);
+    });
+    customAmountsContainer.appendChild(addBtn);
+
+    recalculateTotalInvestment();
+
+    if (result.parserName.toLowerCase().includes('zerodha') || result.parserName.toLowerCase().includes('groww')) {
+        currencySelect.value = 'INR';
+    }
+});
+
+// Initialize Trade Insights CSV Ingestion
+setupCsvDropZone('ideas-drop-zone', 'ideas-csv-input', 'ideas-csv-status', (result) => {
+    const ideasInput = document.getElementById('ideas-tickers');
+    if (ideasInput && result.items.length > 0) {
+        const uniqueTickers = [...new Set(result.items.map(i => i.ticker))];
+        ideasInput.value = uniqueTickers.join(', ');
+    }
+});
+
 // Run Simulation
 runBtn.addEventListener('click', async () => {
     let tickers = [];

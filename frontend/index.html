@@ -67,6 +67,21 @@
                     <button class="secondary-btn" onclick="document.getElementById('tickers').value='^NSEI, ^NSEBANK, RELIANCE.NS, TCS.NS'">Top Indian Large Caps</button>
                     <button class="secondary-btn" onclick="document.getElementById('tickers').value='BTC-USD, ETH-USD'">Crypto</button>
                 </div>
+
+                <div class="csv-upload-box" id="portfolio-csv-box">
+                    <div class="csv-upload-header">
+                        <span class="csv-upload-title">📂 Import Holdings (CSV)</span>
+                        <button type="button" class="btn-open-csv-guide text-link-btn" title="View supported formats">Format Guide</button>
+                    </div>
+                    <div class="drop-zone" id="portfolio-drop-zone">
+                        <input type="file" id="portfolio-csv-input" accept=".csv" style="display: none;">
+                        <div class="drop-zone-content">
+                            <span class="drop-icon">📊</span>
+                            <span class="drop-text">Drop <strong>Zerodha</strong>, <strong>Groww</strong>, or <strong>Standard</strong> CSV here or <span class="browse-link">browse</span></span>
+                        </div>
+                    </div>
+                    <div id="portfolio-csv-status" class="csv-status-banner hidden"></div>
+                </div>
                 
                 <button type="button" id="btn-customize-dist" class="secondary-btn" style="margin-top: 8px; margin-bottom: 8px; width: 100%; font-size: 0.85rem; padding: 0.5rem;">Configure Custom Amounts</button>
                 
@@ -236,6 +251,22 @@
                 <label for="ideas-tickers">Target Stocks</label>
                 <input type="text" id="ideas-tickers" placeholder="e.g. RELIANCE.NS, TCS.NS" value="RELIANCE.NS, TCS.NS, INFY.NS">
             </div>
+
+            <div class="csv-upload-box" id="ideas-csv-box" style="margin-bottom: 12px;">
+                <div class="csv-upload-header">
+                    <span class="csv-upload-title">📂 Import Tickers (CSV)</span>
+                    <button type="button" class="btn-open-csv-guide text-link-btn" title="View supported formats">Format Guide</button>
+                </div>
+                <div class="drop-zone" id="ideas-drop-zone">
+                    <input type="file" id="ideas-csv-input" accept=".csv" style="display: none;">
+                    <div class="drop-zone-content">
+                        <span class="drop-icon">🔍</span>
+                        <span class="drop-text">Drop CSV to extract tickers or <span class="browse-link">browse</span></span>
+                    </div>
+                </div>
+                <div id="ideas-csv-status" class="csv-status-banner hidden"></div>
+            </div>
+            
             <button id="run-ideas-btn" class="primary-btn" style="width: 100%; margin-top: 10px;">Scan & Generate Ideas</button>
         </div>
 
@@ -290,6 +321,79 @@
         </div>
     </section>
 
-    <script src="main.js?v=10"></script>
+    <!-- CSV Format Guidance & Troubleshooting Modal -->
+    <div id="csv-guide-modal" class="modal-overlay hidden">
+        <div class="modal-card glass-panel">
+            <div class="modal-header">
+                <div>
+                    <h3 style="margin: 0; font-size: 1.25rem; color: #f8fafc;">Supported CSV Formats</h3>
+                    <p style="margin: 4px 0 0; font-size: 0.85rem; color: #94a3b8;">Upload your portfolio directly from Zerodha Kite, Groww, or a custom CSV.</p>
+                </div>
+                <button type="button" id="btn-close-csv-modal" class="modal-close-btn" aria-label="Close modal">&times;</button>
+            </div>
+
+            <!-- Error Diagnostic Banner (shown dynamically if an upload fails) -->
+            <div id="csv-diagnostic-banner" class="diagnostic-banner hidden">
+                <div class="diagnostic-title">⚠️ Upload Error / Unrecognized Format</div>
+                <p id="csv-diagnostic-msg" style="margin: 4px 0 0; font-size: 0.85rem; color: #fca5a5; line-height: 1.4;"></p>
+            </div>
+
+            <div class="modal-body">
+                <div class="format-card">
+                    <div class="format-header">
+                        <span class="format-badge zerodha-badge">Zerodha Kite</span>
+                        <span class="format-sub">Direct Holdings Export</span>
+                    </div>
+                    <p class="format-desc">Download directly from <em>Kite &rarr; Portfolio &rarr; Holdings &rarr; Download CSV</em>. No edits needed.</p>
+                    <div class="code-preview">Instrument, Qty., Avg. cost, LTP, Cur. val, P&L, Net chg.
+INFY, 15, 1420.50, 1510.00, 22650.00, 1342.50, +6.3%
+TCS, 10, 3850.00, 3920.00, 39200.00, 700.00, +1.8%
+RELIANCE, 20, 2450.00, 2520.00, 50400.00, 1400.00, +2.8%</div>
+                </div>
+
+                <div class="format-card">
+                    <div class="format-header">
+                        <span class="format-badge groww-badge">Groww</span>
+                        <span class="format-sub">Direct Holdings Export</span>
+                    </div>
+                    <p class="format-desc">Download directly from <em>Groww &rarr; Stocks &rarr; Holdings &rarr; Export CSV</em>.</p>
+                    <div class="code-preview">Stock Name, ISIN, Quantity, Average Price, Invested Value, Current Value
+Reliance Industries, INE002A01018, 20, 2450.00, 49000.00, 50400.00
+HDFC Bank, INE040A01034, 30, 1520.00, 45600.00, 47100.00</div>
+                </div>
+
+                <div class="format-card">
+                    <div class="format-header">
+                        <span class="format-badge standard-badge">Standard CSV</span>
+                        <span class="format-sub">Custom Portfolios</span>
+                    </div>
+                    <p class="format-desc">Simple 2-column format for custom portfolios or global stocks.</p>
+                    <div class="code-preview">Ticker, Amount
+RELIANCE.NS, 50000
+TCS.NS, 40000
+AAPL, 35000
+MSFT, 25000</div>
+                </div>
+
+                <div class="format-notes">
+                    <h5 style="margin: 0 0 6px 0; color: #38bdf8; font-size: 0.9rem;">✨ Smart Engine Features:</h5>
+                    <ul style="margin: 0; padding-left: 18px; font-size: 0.82rem; color: #cbd5e1; line-height: 1.6;">
+                        <li><strong>Auto-Exchange Detection:</strong> Indian stock names (e.g. <code>TCS</code>, <code>INFY</code>) automatically receive the <code>.NS</code> suffix required by market feeds.</li>
+                        <li><strong>Currency & Comma Cleanser:</strong> Currency symbols (<code>₹</code>, <code>$</code>) and formatting commas (<code>1,50,000</code>) are automatically parsed.</li>
+                        <li><strong>Safe Row Filtering:</strong> Summary rows (<code>Total</code>, <code>Grand Total</code>) and header disclaimers are cleanly bypassed.</li>
+                    </ul>
+                </div>
+            </div>
+
+            <div class="modal-footer">
+                <button type="button" id="btn-download-sample-csv" class="secondary-btn" style="display: flex; align-items: center; gap: 6px; font-size: 0.85rem;">
+                    <span>📥</span> Download Sample Template
+                </button>
+                <button type="button" id="btn-dismiss-csv-modal" class="primary-btn" style="margin-top: 0; padding: 0.5rem 1.5rem; font-size: 0.85rem;">Got it</button>
+            </div>
+        </div>
+    </div>
+
+    <script src="main.js?v=11"></script>
 </body>
 </html>
