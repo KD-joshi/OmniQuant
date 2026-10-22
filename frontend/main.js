@@ -254,8 +254,14 @@ runBtn.addEventListener('click', async () => {
         });
 
         if (!response.ok) {
-            const err = await response.json();
-            throw new Error(err.detail || 'Simulation failed');
+            let detail = 'Simulation failed';
+            try {
+                const err = await response.json();
+                detail = err.detail || detail;
+            } catch (_) {
+                detail = await response.text() || detail;
+            }
+            throw new Error(detail);
         }
 
         const data = await response.json();
@@ -575,8 +581,14 @@ runOptionsBtn.addEventListener('click', async () => {
         });
         
         if (!response.ok) {
-            const err = await response.json();
-            throw new Error(err.detail || "Error calculating options");
+            let detail = 'Error calculating options';
+            try {
+                const err = await response.json();
+                detail = err.detail || detail;
+            } catch (_) {
+                detail = await response.text() || detail;
+            }
+            throw new Error(detail);
         }
         
         const data = await response.json();
@@ -640,8 +652,14 @@ runIdeasBtn.addEventListener('click', async () => {
         });
         
         if (!response.ok) {
-            const err = await response.json();
-            throw new Error(err.detail || "Error generating trade ideas");
+            let detail = 'Error generating trade ideas';
+            try {
+                const err = await response.json();
+                detail = err.detail || detail;
+            } catch (_) {
+                detail = await response.text() || detail;
+            }
+            throw new Error(detail);
         }
         
         const data = await response.json();
