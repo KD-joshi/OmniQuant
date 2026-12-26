@@ -1,188 +1,441 @@
-from fastapi import FastAPI, HTTPException
-from fastapi.middleware.cors import CORSMiddleware
-from pydantic import BaseModel
+"""OmniQuant FastAPI application — decoupled deterministic quant API + optional AI narration."""
+
+from __future__ import annotations
+
+import logging
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any
+
 import numpy as np
-import os
+from fastapi import FastAPI, HTTPException, Request, Response, status
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse, StreamingResponse
+from fastapi.staticfiles import StaticFiles
 
-from backend.monte_carlo import run_simulation, calculate_var
-from backend.llm_advisor import get_advice
+from backend.config import get_settings
+from backend.data_provider import get_market_data_provider
+from backend.llm_advisor import (
+    EDUCATIONAL_DISCLAIMER,
+    generate_trade_ideas,
+    get_advice_with_metadata,
+    get_algorithmic_ideas,
+    stream_advice_events,
+)
+from backend.middleware import (
+    RequestContextAndSecurityMiddleware,
+    configure_logging,
+    enforce_rate_limit,
+    sanitize_for_json,
+)
+from backend.monte_carlo import run_portfolio_analysis
+from backend.options_pricing import (
+    binomial_american_greeks,
+    binomial_american_price,
+    black_scholes_pricing,
+    build_payoff_curves,
+    calculate_greeks,
+    evaluate_strategy,
+    infer_option_style,
+    preset_strategy_legs,
+    probability_of_profit,
+    solve_implied_volatility,
+)
+from backend.scanner import scan_market
+from backend.schemas import (
+    AdviceRequest,
+    ImpliedVolRequest,
+    NarrateIdeasRequest,
+    OptionsRequest,
+    OptionsStrategyRequest,
+    SimulationRequest,
+    SymbolResolveRequest,
+    TradeIdeasRequest,
+)
+from backend.symbol_master import get_symbol_master
 
-app = FastAPI(title="Monte Carlo Portfolio Simulator")
+settings = get_settings()
+configure_logging(settings.log_level)
+logger = logging.getLogger("omniquant.api")
 
-# Allow the frontend (Vite running on a different port) to talk to this API
-app.add_middleware(
-    CORSMiddleware,
-    allow_origins=["*"], # For development only
-    allow_credentials=True,
-    allow_methods=["*"],
-    allow_headers=["*"],
+app = FastAPI(
+    title=settings.app_name,
+    version=settings.app_version,
+    docs_url="/api/docs",
+    openapi_url="/api/openapi.json",
 )
 
-from typing import Optional, Dict
+app.add_middleware(RequestContextAndSecurityMiddleware)
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=settings.allowed_origins,
+    allow_credentials=bool(settings.allowed_origins),
+    allow_methods=["GET", "POST", "HEAD", "OPTIONS"],
+    allow_headers=["Content-Type", "X-Request-ID"],
+)
 
-class SimulationRequest(BaseModel):
-    tickers: list[str]
-    ticker_amounts: Optional[Dict[str, float]] = None
-    currency: str = "USD"
-    initial_investment: float = 10000.0
-    num_simulations: int = 2000 # Reduced for faster web response
-    num_days: int = 252
-    var_percentile: float = 5.0 # E.g., 5.0 for 95% Confidence VaR
 
-class OptionsRequest(BaseModel):
-    ticker: str
-    strike_price: float
-    days_to_expiry: int
-    volatility_override: Optional[float] = None
-    risk_free_rate: float = 0.04
+def _error_response(request: Request, status_code: int, code: str, message: str) -> HTTPException:
+    req_id = getattr(request.state, "request_id", "unknown")
+    return HTTPException(
+        status_code=status_code,
+        detail={"code": code, "message": message, "request_id": req_id},
+    )
 
-class TradeIdeasRequest(BaseModel):
-    tickers: list[str]
 
-from backend.scanner import scan_market
-from backend.llm_advisor import generate_trade_ideas
+def _safe_json(payload: dict[str, Any]) -> JSONResponse:
+    return JSONResponse(content=sanitize_for_json(payload))
 
-@app.post("/api/trade_ideas")
-def get_trade_ideas(req: TradeIdeasRequest):
-    if not req.tickers:
-        raise HTTPException(status_code=400, detail="Must provide at least one ticker.")
-        
-    try:
-        market_data = scan_market(req.tickers)
-        if not market_data:
-            raise ValueError("Could not fetch valid market data for any provided tickers.")
-            
-        ideas = generate_trade_ideas(market_data)
-        
-        return {
-            "market_data": market_data,
-            "ai_analysis": ideas
-        }
-    except Exception as e:
-        raise HTTPException(status_code=500, detail=str(e))
 
-from backend.options_pricing import black_scholes_pricing, calculate_greeks
-from backend.monte_carlo import fetch_data
-import pandas as pd
+def _load_spot_and_vol(ticker: str, prefer_nse: bool = False) -> tuple[float, float, str, str, list[str], str]:
+    prov = get_market_data_provider()
+    hist = prov.fetch_history(ticker, lookback_days=252, prefer_nse=prefer_nse)
+    close = hist.df["Close"].astype(float)
+    spot = float(close.iloc[-1])
+    log_rets = np.log(close / close.shift(1)).replace([np.inf, -np.inf], np.nan).dropna()
+    sigma = float(log_rets.std(ddof=1) * np.sqrt(252.0)) if len(log_rets) > 1 else 0.25
+    if not np.isfinite(sigma) or sigma <= 0:
+        sigma = 0.25
+    return spot, sigma, hist.resolved_ticker, hist.currency, hist.warnings, hist.df.index[-1].strftime("%Y-%m-%d")
 
-@app.post("/api/options")
-def calculate_options(req: OptionsRequest):
-    try:
-        prices = fetch_data([req.ticker])
-        
-        # Determine S (current price)
-        if isinstance(prices, pd.DataFrame):
-            S = float(prices.iloc[-1].iloc[0])
-            returns = prices.iloc[:, 0].pct_change().dropna()
-        else:
-            S = float(prices.iloc[-1])
-            returns = prices.pct_change().dropna()
-            
-        # Volatility
-        sigma = req.volatility_override
-        if sigma is None:
-            sigma = float(returns.std() * np.sqrt(252))
-            
-        T = req.days_to_expiry / 365.0
-        r = req.risk_free_rate
-        K = req.strike_price
-        
-        call_price, put_price = black_scholes_pricing(S, K, T, r, sigma)
-        greeks = calculate_greeks(S, K, T, r, sigma)
-        
-        # Calculate Payoff Data for Chart
-        s_range = np.linspace(S * 0.8, S * 1.2, 50)
-        payoff_data = {
-            "s_range": [],
-            "call_current": [],
-            "call_expiry": [],
-            "put_current": [],
-            "put_expiry": []
-        }
-        for s_val in s_range:
-            c, p = black_scholes_pricing(s_val, K, T, r, sigma)
-            payoff_data["s_range"].append(float(s_val))
-            payoff_data["call_current"].append(float(c))
-            payoff_data["call_expiry"].append(max(0.0, float(s_val - K)))
-            payoff_data["put_current"].append(float(p))
-            payoff_data["put_expiry"].append(max(0.0, float(K - s_val)))
-        
-        return {
-            "current_price": S,
-            "calculated_volatility": sigma,
-            "call_price": call_price,
-            "put_price": put_price,
-            "greeks": greeks,
-            "payoff_data": payoff_data
-        }
-    except Exception as e:
-        raise HTTPException(status_code=500, detail=str(e))
+
+@app.exception_handler(Exception)
+async def unhandled_exception_handler(request: Request, exc: Exception) -> JSONResponse:
+    req_id = getattr(request.state, "request_id", "unknown")
+    logger.exception("unhandled_error", extra={"request_id": req_id, "path": request.url.path})
+    return JSONResponse(
+        status_code=500,
+        content={
+            "detail": {
+                "code": "internal_error",
+                "message": "An unexpected server error occurred. Please retry.",
+                "request_id": req_id,
+            }
+        },
+    )
+
+
+@app.get("/api/ping")
+@app.head("/api/ping")
+async def ping() -> Response:
+    """Lightweight uptime endpoint."""
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
+@app.get("/api/health")
+async def health() -> dict[str, Any]:
+    return {
+        "status": "ok",
+        "version": settings.app_version,
+        "timestamp": datetime.now(timezone.utc).isoformat(),
+    }
+
+
+@app.get("/api/ready")
+async def ready() -> dict[str, Any]:
+    return {
+        "status": "ready",
+        "version": settings.app_version,
+        "cache_backend": "upstash_redis" if settings.has_upstash else "in_memory",
+        "llm_configured": {
+            "gemini": bool(settings.gemini_api_key),
+            "groq": bool(settings.groq_api_key),
+        },
+        "models": {
+            "gemini": settings.gemini_model,
+            "groq": settings.groq_model,
+        },
+        "timestamp": datetime.now(timezone.utc).isoformat(),
+    }
+
+
+@app.post("/api/symbols/resolve")
+def resolve_symbols(req: SymbolResolveRequest, request: Request) -> JSONResponse:
+    enforce_rate_limit(request, "symbols", settings.rate_limit_per_minute)
+    master = get_symbol_master()
+    resolved = [
+        master.resolve(raw=item.raw, isin=item.isin, prefer_indian=req.prefer_indian)
+        for item in req.items
+    ]
+    return _safe_json({"results": resolved})
+
 
 @app.post("/api/simulate")
-def simulate(req: SimulationRequest):
-    weights = None
-    if req.ticker_amounts:
-        req.tickers = list(req.ticker_amounts.keys())
-        req.initial_investment = sum(req.ticker_amounts.values())
-        if req.initial_investment > 0:
-            weights = [req.ticker_amounts[t] / req.initial_investment for t in req.tickers]
-            
-    if not req.tickers:
-        raise HTTPException(status_code=400, detail="Must provide at least one ticker.")
-        
+def simulate(req: SimulationRequest, request: Request) -> JSONResponse:
+    """Fast deterministic Monte Carlo simulation (decoupled from slow LLM calls)."""
+    enforce_rate_limit(request, "simulate", settings.rate_limit_per_minute)
     try:
-        # Run the math
-        sims = run_simulation(
+        result = run_portfolio_analysis(
             tickers=req.tickers,
             initial_investment=req.initial_investment,
             num_simulations=req.num_simulations,
             num_days=req.num_days,
-            weights=weights
-        )
-        
-        # Calculate final metrics
-        final_values = sims[-1, :]
-        expected_value = float(np.mean(final_values))
-        
-        # Dynamic VaR based on user slider (e.g. 5 for 95%, 1 for 99%)
-        custom_var = float(calculate_var(sims, req.var_percentile))
-        
-        # Sample paths for frontend charting (don't send all 2000)
-        sampled_paths = sims[:, :50].tolist() 
-        
-        # Calculate statistical paths across ALL 2000 simulations for each day
-        mean_path = np.mean(sims, axis=1).tolist()
-        worst_path = np.percentile(sims, req.var_percentile, axis=1).tolist()
-        best_path = np.percentile(sims, 100 - req.var_percentile, axis=1).tolist()
-        
-        # Get AI Advice
-        advice = get_advice(
-            tickers=req.tickers,
-            initial_investment=req.initial_investment,
-            expected_value=expected_value,
-            var_custom=custom_var,
+            ticker_amounts=req.ticker_amounts,
+            currency=req.currency,
             var_percentile=req.var_percentile,
-            currency=req.currency
+            model=req.model,
+            drift_model=req.drift_model,
+            rebalance_mode=req.rebalance_mode,
+            risk_free_rate=req.risk_free_rate,
+            seed=req.seed,
+            antithetic=req.antithetic,
+            student_t_df=req.student_t_df,
+            lookback_days=req.lookback_days,
+            prefer_nse=req.prefer_nse,
         )
-        
-        return {
-            "expected_value": expected_value,
-            "custom_var_value": custom_var,
-            "var_percentile_requested": req.var_percentile,
-            "sampled_paths": sampled_paths,
-            "mean_path": mean_path,
-            "worst_path": worst_path,
-            "best_path": best_path,
-            "advice": advice
-        }
-        
-    except Exception as e:
-        raise HTTPException(status_code=500, detail=str(e))
+        return _safe_json(result)
+    except ValueError as exc:
+        raise _error_response(request, 400, "invalid_simulation_input", str(exc)) from exc
+    except Exception as exc:
+        logger.exception("simulate_failed", extra={"request_id": getattr(request.state, "request_id", "unknown")})
+        raise _error_response(request, 502, "market_data_error", "Unable to complete portfolio simulation right now.") from exc
 
-from fastapi import Response, status
 
-@app.get("/api/ping")
-@app.head("/api/ping")
-async def ping():
-    """Lightweight endpoint for uptime monitoring"""
-    return Response(status_code=status.HTTP_204_NO_CONTENT)
+@app.post("/api/advise")
+def advise(req: AdviceRequest, request: Request) -> JSONResponse:
+    """Separate AI narration endpoint for Monte Carlo simulation outputs."""
+    enforce_rate_limit(request, "ai", settings.rate_limit_ai_per_minute)
+    result = get_advice_with_metadata(
+        tickers=req.tickers,
+        initial_investment=req.initial_investment,
+        expected_value=req.expected_value,
+        floor_value=req.floor_value,
+        var_loss=req.var_loss,
+        var_percentile=req.var_percentile,
+        num_days=req.num_days,
+        currency=req.currency,
+        cvar_loss=req.cvar_loss,
+        prob_loss_pct=req.prob_loss_pct,
+        model=req.model,
+        annualized_volatility_pct=req.annualized_volatility_pct,
+    )
+    return _safe_json(result)
+
+
+@app.post("/api/advise/stream")
+def advise_stream(req: AdviceRequest, request: Request) -> StreamingResponse:
+    """SSE streaming endpoint for progressive AI narration."""
+    enforce_rate_limit(request, "ai", settings.rate_limit_ai_per_minute)
+    payload = {
+        "tickers": req.tickers,
+        "initial_investment": req.initial_investment,
+        "expected_value": req.expected_value,
+        "floor_value": req.floor_value,
+        "var_loss": req.var_loss,
+        "var_percentile": req.var_percentile,
+        "num_days": req.num_days,
+        "currency": req.currency,
+        "cvar_loss": req.cvar_loss,
+        "prob_loss_pct": req.prob_loss_pct,
+        "model": req.model,
+        "annualized_volatility_pct": req.annualized_volatility_pct,
+    }
+    return StreamingResponse(stream_advice_events(payload), media_type="text/event-stream")
+
+
+@app.post("/api/options")
+def calculate_options(req: OptionsRequest, request: Request) -> JSONResponse:
+    """Black-Scholes-Merton & CRR Binomial American options pricing with 1st/2nd-order Greeks & Net P&L."""
+    enforce_rate_limit(request, "options", settings.rate_limit_per_minute)
+    try:
+        spot, hist_sigma, resolved_ticker, currency, warnings, data_ts = _load_spot_and_vol(
+            req.ticker, prefer_nse=req.prefer_nse
+        )
+        sigma = float(req.volatility_override) if req.volatility_override is not None else hist_sigma
+        r = float(req.risk_free_rate) if req.risk_free_rate is not None else settings.default_risk_free_rate(currency)
+        q = float(req.dividend_yield)
+        T = req.days_to_expiry / 365.0
+        K = float(req.strike_price)
+
+        inferred_style = infer_option_style(resolved_ticker)
+        style = inferred_style if req.option_style == "auto" else req.option_style
+
+        eu_call, eu_put = black_scholes_pricing(spot, K, T, r, sigma, q)
+        if style == "american":
+            call_price = binomial_american_price(spot, K, T, r, sigma, "call", q)
+            put_price = binomial_american_price(spot, K, T, r, sigma, "put", q)
+            greeks = {
+                "call": binomial_american_greeks(spot, K, T, r, sigma, "call", q),
+                "put": binomial_american_greeks(spot, K, T, r, sigma, "put", q),
+            }
+        else:
+            call_price, put_price = eu_call, eu_put
+            greeks = calculate_greeks(spot, K, T, r, sigma, q)
+            if inferred_style == "american":
+                warnings.append(
+                    f"'{resolved_ticker}' typically lists American-style options; European BSM omits early-exercise value."
+                )
+
+        pop = probability_of_profit(spot, K, T, r, sigma, call_price, put_price, q)
+        payoff_data = build_payoff_curves(
+            spot, K, T, r, sigma, q=q, call_premium=call_price, put_premium=put_price, style=style
+        )
+        return _safe_json({
+            "requested_ticker": req.ticker,
+            "resolved_ticker": resolved_ticker,
+            "currency": currency,
+            "option_style": style,
+            "inferred_market_style": inferred_style,
+            "current_price": spot,
+            "calculated_volatility": sigma,
+            "historical_volatility": hist_sigma,
+            "volatility_source": "override" if req.volatility_override is not None else "historical_log_return",
+            "risk_free_rate_used": r,
+            "dividend_yield_used": q,
+            "call_price": call_price,
+            "put_price": put_price,
+            "european_call_price": eu_call,
+            "european_put_price": eu_put,
+            "early_exercise_premium": {
+                "call": float(max(0.0, call_price - eu_call)),
+                "put": float(max(0.0, put_price - eu_put)),
+            },
+            "greeks": greeks,
+            "breakevens_and_pop": pop,
+            "payoff_data": payoff_data,
+            "data_timestamp": data_ts,
+            "warnings": warnings,
+        })
+    except ValueError as exc:
+        raise _error_response(request, 400, "invalid_options_input", str(exc)) from exc
+    except Exception as exc:
+        logger.exception("options_failed", extra={"request_id": getattr(request.state, "request_id", "unknown")})
+        raise _error_response(request, 502, "options_error", "Unable to price option contract right now.") from exc
+
+
+@app.post("/api/options/iv")
+def calculate_implied_volatility(req: ImpliedVolRequest, request: Request) -> JSONResponse:
+    """Solve implied volatility from an observed option market price using Brent's method."""
+    enforce_rate_limit(request, "options", settings.rate_limit_per_minute)
+    try:
+        spot, _, resolved_ticker, currency, warnings, data_ts = _load_spot_and_vol(
+            req.ticker, prefer_nse=req.prefer_nse
+        )
+        r = float(req.risk_free_rate) if req.risk_free_rate is not None else settings.default_risk_free_rate(currency)
+        style = infer_option_style(resolved_ticker) if req.option_style == "auto" else req.option_style
+        T = req.days_to_expiry / 365.0
+        iv = solve_implied_volatility(
+            market_price=req.market_price,
+            S=spot,
+            K=req.strike_price,
+            T=T,
+            r=r,
+            option_type=req.option_type,
+            q=req.dividend_yield,
+            style=style,
+        )
+        return _safe_json({
+            "resolved_ticker": resolved_ticker,
+            "currency": currency,
+            "current_price": spot,
+            "option_style": style,
+            "implied_volatility": iv,
+            "implied_volatility_pct": iv * 100.0,
+            "risk_free_rate_used": r,
+            "data_timestamp": data_ts,
+            "warnings": warnings,
+        })
+    except ValueError as exc:
+        raise _error_response(request, 400, "invalid_iv_input", str(exc)) from exc
+    except Exception as exc:
+        logger.exception("iv_failed", extra={"request_id": getattr(request.state, "request_id", "unknown")})
+        raise _error_response(request, 502, "iv_error", "Unable to solve implied volatility right now.") from exc
+
+
+@app.post("/api/options/strategy")
+def calculate_options_strategy(req: OptionsStrategyRequest, request: Request) -> JSONResponse:
+    """Evaluate a multi-leg options strategy (Iron Condor, Bull Call Spread, Straddle, or custom)."""
+    enforce_rate_limit(request, "options", settings.rate_limit_per_minute)
+    try:
+        spot, hist_sigma, resolved_ticker, currency, warnings, data_ts = _load_spot_and_vol(
+            req.ticker, prefer_nse=req.prefer_nse
+        )
+        sigma = float(req.volatility_override) if req.volatility_override is not None else hist_sigma
+        r = float(req.risk_free_rate) if req.risk_free_rate is not None else settings.default_risk_free_rate(currency)
+        T = req.days_to_expiry / 365.0
+
+        if req.preset == "custom":
+            if not req.legs:
+                raise ValueError("Provide at least one leg when preset is 'custom'.")
+            legs = [leg.model_dump() for leg in req.legs]
+        else:
+            legs = preset_strategy_legs(req.preset, spot)
+
+        result = evaluate_strategy(S=spot, T=T, r=r, sigma=sigma, legs=legs, q=req.dividend_yield)
+        result.update({
+            "resolved_ticker": resolved_ticker,
+            "currency": currency,
+            "current_price": spot,
+            "volatility_used": sigma,
+            "risk_free_rate_used": r,
+            "preset": req.preset,
+            "data_timestamp": data_ts,
+            "warnings": warnings,
+        })
+        return _safe_json(result)
+    except ValueError as exc:
+        raise _error_response(request, 400, "invalid_strategy_input", str(exc)) from exc
+    except Exception as exc:
+        logger.exception("strategy_failed", extra={"request_id": getattr(request.state, "request_id", "unknown")})
+        raise _error_response(request, 502, "strategy_error", "Unable to evaluate options strategy right now.") from exc
+
+
+@app.get("/api/options/chain/{ticker}")
+def get_option_chain(ticker: str, request: Request, expiry: str | None = None) -> JSONResponse:
+    """Best-effort live option chain endpoint for populating strike/IV selectors."""
+    enforce_rate_limit(request, "options", settings.rate_limit_per_minute)
+    cleaned = ticker.strip().upper()
+    import re
+    if not re.match(r"^[A-Z0-9.^&=-]{1,18}$", cleaned):
+        raise _error_response(request, 400, "invalid_ticker", "Invalid ticker format.")
+    try:
+        chain = get_market_data_provider().fetch_option_chain(cleaned, expiry=expiry)
+        return _safe_json(chain)
+    except ValueError as exc:
+        raise _error_response(request, 404, "option_chain_unavailable", str(exc)) from exc
+    except Exception as exc:
+        logger.warning("option_chain_failed", extra={"request_id": getattr(request.state, "request_id", "unknown")})
+        raise _error_response(request, 502, "option_chain_error", "Option chain unavailable right now.") from exc
+
+
+@app.post("/api/trade_ideas")
+def get_trade_ideas(req: TradeIdeasRequest, request: Request) -> JSONResponse:
+    """Fast deterministic technical screener with multi-factor regime scorecard."""
+    enforce_rate_limit(request, "scanner", settings.rate_limit_per_minute)
+    try:
+        market_data = scan_market(req.tickers, prefer_nse=req.prefer_nse)
+        if not market_data:
+            raise ValueError("Could not fetch valid market data for any provided tickers.")
+
+        if req.include_ai:
+            analysis = generate_trade_ideas(market_data)
+        else:
+            analysis = get_algorithmic_ideas(market_data)
+
+        return _safe_json({
+            "market_data": market_data,
+            "ai_analysis": analysis,
+            "disclaimer": EDUCATIONAL_DISCLAIMER,
+        })
+    except ValueError as exc:
+        raise _error_response(request, 400, "invalid_scan_input", str(exc)) from exc
+    except Exception as exc:
+        logger.exception("scan_failed", extra={"request_id": getattr(request.state, "request_id", "unknown")})
+        raise _error_response(request, 502, "scan_error", "Unable to scan tickers right now.") from exc
+
+
+@app.post("/api/trade_ideas/narrate")
+def narrate_trade_ideas(req: NarrateIdeasRequest, request: Request) -> JSONResponse:
+    """Decoupled LLM commentary endpoint over pre-computed technical scan metrics."""
+    enforce_rate_limit(request, "ai", settings.rate_limit_ai_per_minute)
+    subset = {t: req.market_data[t] for t in req.tickers if t in req.market_data}
+    if not subset:
+        raise _error_response(request, 400, "missing_market_data", "No matching market data provided for narration.")
+    analysis = generate_trade_ideas(subset)
+    return _safe_json({"ai_analysis": analysis, "disclaimer": EDUCATIONAL_DISCLAIMER})
+
+
+# Serve frontend statically for local dev and Docker (Vercel handles static files at the Edge).
+_FRONTEND_DIR = Path(__file__).resolve().parent.parent / "frontend"
+if settings.enable_local_static and _FRONTEND_DIR.is_dir():
+    app.mount("/", StaticFiles(directory=str(_FRONTEND_DIR), html=True), name="frontend")

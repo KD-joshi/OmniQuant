@@ -1,9 +1,2 @@
-fastapi==0.111.0
-uvicorn==0.30.1
-pydantic==2.7.4
-google-generativeai==0.7.1
-yfinance
-numpy
-pandas
-scipy
-groq
+# Single source of truth lives in the repository root requirements.txt
+-r ../requirements.txt

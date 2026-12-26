@@ -1,0 +1,53 @@
+[build-system]
+requires = ["setuptools>=70.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "omniquant"
+version = "2.0.0"
+description = "Quantitative portfolio risk (Monte Carlo), derivatives pricing (BSM/American), and technical market screening suite."
+readme = "README.md"
+requires-python = ">=3.11"
+dependencies = [
+    "fastapi>=0.111.0,<1.0.0",
+    "uvicorn[standard]>=0.30.1,<1.0.0",
+    "pydantic>=2.7.4,<3.0.0",
+    "python-dotenv>=1.0.1,<2.0.0",
+    "httpx>=0.27.0,<1.0.0",
+    "numpy>=1.26.0,<3.0.0",
+    "pandas>=2.2.0,<4.0.0",
+    "scipy>=1.13.0,<2.0.0",
+    "yfinance>=0.2.50,<2.0.0",
+    "google-genai>=1.0.0,<2.0.0",
+    "groq>=0.11.0,<2.0.0",
+]
+
+[project.optional-dependencies]
+dev = [
+    "pytest>=8.0.0",
+    "ruff>=0.6.0",
+    "mypy>=1.11.0",
+    "pip-audit>=2.7.0",
+]
+
+[tool.setuptools.packages.find]
+include = ["backend*", "api*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]
+addopts = "-v --strict-markers"
+
+[tool.ruff]
+line-length = 100
+target-version = "py312"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "B", "UP", "S"]
+ignore = ["S101", "B008"]
+
+[tool.mypy]
+python_version = "3.12"
+warn_unused_ignores = true
+ignore_missing_imports = true
+check_untyped_defs = true

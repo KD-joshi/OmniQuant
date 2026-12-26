@@ -4,258 +4,494 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>OmniQuant | Quantitative Suite</title>
+    <title>OmniQuant | Quantitative Analysis Terminal</title>
     <link rel="icon" type="image/svg+xml" href="favicon.svg">
-    <link rel="stylesheet" href="style.css?v=5">
-    <!-- Google Fonts for sleek aesthetics -->
-    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&family=JetBrains+Mono:wght@400;600&display=swap" rel="stylesheet">
-    <!-- Chart.js -->
-    <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+    <link rel="stylesheet" href="style.css?v=20">
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+    <!-- Pinned Chart.js release (no floating latest CDN risk) -->
+    <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.4/dist/chart.umd.min.js" defer></script>
 </head>
 
 <body>
-    <!-- Top Hero Section -->
-    <header class="hero-section">
-        <div class="hero-content">
-            <div class="hero-badge">Quantitative Analysis Engine</div>
-            <h1 class="hero-title"><span class="text-gradient">OmniQuant</span></h1>
-            <p class="hero-subtitle">Turning data into decisions. A professional suite for modeling risk, pricing derivatives, and generating technical insights.</p>
+    <!-- Compact Terminal Command Bar -->
+    <header class="command-bar">
+        <div class="brand-group">
+            <div class="brand-mark">OQ</div>
+            <div class="brand-text">
+                <span class="brand-name text-gradient">OmniQuant</span>
+                <span class="brand-version mono">v2.0</span>
+            </div>
+        </div>
+
+        <nav class="segmented-nav" aria-label="Primary modules">
+            <button type="button" id="tab-portfolio" class="nav-tab active">
+                <span class="nav-num mono">01</span>
+                <span>Portfolio Risk</span>
+            </button>
+            <button type="button" id="tab-options" class="nav-tab">
+                <span class="nav-num mono">02</span>
+                <span>Options Pricing</span>
+            </button>
+            <button type="button" id="tab-ideas" class="nav-tab">
+                <span class="nav-num mono">03</span>
+                <span>Market Screener</span>
+            </button>
+        </nav>
+
+        <div class="telemetry-group">
+            <span id="api-status-pill" class="telemetry-pill mono">● Connecting...</span>
         </div>
     </header>
 
-    <!-- Top Navigation Cards (replacing sidebar tabs) -->
-    <nav class="nav-grid">
-        <button id="tab-portfolio" class="nav-card glass-panel active">
-            <div class="nav-kicker">01 / 03</div>
-            <h3>Portfolio Risk</h3>
-            <p>Monte Carlo VaR Simulations</p>
-        </button>
-        <button id="tab-options" class="nav-card glass-panel">
-            <div class="nav-kicker">02 / 03</div>
-            <h3>Options Pricing</h3>
-            <p>Black-Scholes & Greeks</p>
-        </button>
-        <button id="tab-ideas" class="nav-card glass-panel">
-            <div class="nav-kicker">03 / 03</div>
-            <h3>Trade Insights</h3>
-            <p>Algorithmic Market Screener</p>
-        </button>
-    </nav>
-
-    <!-- Main Workspace -->
+    <!-- Main Split-Pane Workspace -->
     <main class="workspace-container">
-        
-        <!-- ================= PORTFOLIO VIEW ================= -->
-        <div id="portfolio-controls" class="controls-panel glass-panel">
-            <h2>Portfolio Details</h2>
+
+        <!-- ================= 01: PORTFOLIO RISK VIEW ================= -->
+        <aside id="portfolio-controls" class="controls-panel glass-panel">
+            <div class="panel-heading">
+                <h2>Portfolio Parameters</h2>
+                <span class="badge badge-muted mono">MC Engine</span>
+            </div>
 
             <div class="input-group">
-                <label for="portfolio-preset">Preset Portfolios <sup class="info-icon" data-tooltip="Select a pre-configured stock portfolio for quick analysis">i</sup></label>
+                <label for="portfolio-preset">Preset Portfolios</label>
                 <select id="portfolio-preset">
                     <option value="custom">Custom Build</option>
-                    <option value="AAPL,MSFT,GOOGL,NVDA">US Tech Giants</option>
-                    <option value="RELIANCE.NS,TCS.NS,HDFCBANK.NS,ICICIBANK.NS,INFY.NS">Nifty 50 Top 5</option>
-                    <option value="SPY,QQQ,DIA">US Major Indices</option>
+                    <option value="AAPL,MSFT,GOOGL,NVDA">US Tech Giants (USD)</option>
+                    <option value="RELIANCE.NS,TCS.NS,HDFCBANK.NS,ICICIBANK.NS,INFY.NS">Nifty 50 Top 5 (INR)</option>
+                    <option value="SPY,QQQ,DIA">US Major Indices (USD)</option>
                 </select>
             </div>
 
             <div class="input-group" id="custom-tickers-group">
-                <label for="tickers">Custom Tickers <sup class="info-icon" data-tooltip="Enter comma-separated stock tickers (e.g., TSLA, AAPL)">i</sup></label>
-                <input type="text" id="tickers" placeholder="e.g. RELIANCE.NS, TCS.NS" value="RELIANCE.NS, TCS.NS">
-                
-                <div style="display: flex; gap: 10px; margin-top: 15px;">
-                    <button class="secondary-btn" onclick="document.getElementById('tickers').value='^NSEI, ^NSEBANK, RELIANCE.NS, TCS.NS'">Top Indian Large Caps</button>
-                    <button class="secondary-btn" onclick="document.getElementById('tickers').value='BTC-USD, ETH-USD'">Crypto</button>
+                <label for="tickers">Tickers <sup class="info-icon" data-tooltip="Comma-separated symbols (max 25). Supports mixed INR/USD via auto FX conversion.">i</sup></label>
+                <input type="text" id="tickers" placeholder="e.g. RELIANCE.NS, TCS.NS, AAPL" value="RELIANCE.NS, TCS.NS">
+
+                <div class="btn-row">
+                    <button type="button" id="btn-preset-indian" class="secondary-btn btn-sm">Indian Large Caps</button>
+                    <button type="button" id="btn-preset-crypto" class="secondary-btn btn-sm">Crypto (24/7)</button>
                 </div>
+
+                <label class="checkbox-row">
+                    <input type="checkbox" id="sim-prefer-nse">
+                    <span>Prefer NSE (.NS) for bare Indian symbols</span>
+                </label>
 
                 <div class="csv-upload-box" id="portfolio-csv-box">
                     <div class="csv-upload-header">
-                        <span class="csv-upload-title">📂 Import Holdings (CSV)</span>
-                        <button type="button" class="btn-open-csv-guide text-link-btn" title="View supported formats">Format Guide</button>
+                        <span class="csv-upload-title">Import Holdings (CSV)</span>
+                        <button type="button" class="btn-open-csv-guide text-link-btn">Format Guide</button>
                     </div>
                     <div class="drop-zone" id="portfolio-drop-zone">
                         <input type="file" id="portfolio-csv-input" accept=".csv" style="display: none;">
                         <div class="drop-zone-content">
                             <span class="drop-icon">📊</span>
-                            <span class="drop-text">Drop <strong>Zerodha</strong>, <strong>Groww</strong>, or <strong>Standard</strong> CSV here or <span class="browse-link">browse</span></span>
+                            <span class="drop-text">Drop <strong>Zerodha</strong>, <strong>Groww</strong>, or <strong>Standard</strong> CSV or <span class="browse-link">browse</span></span>
                         </div>
                     </div>
                     <div id="portfolio-csv-status" class="csv-status-banner hidden"></div>
                 </div>
-                
-                <button type="button" id="btn-customize-dist" class="secondary-btn" style="margin-top: 8px; margin-bottom: 8px; width: 100%; font-size: 0.85rem; padding: 0.5rem;">Configure Custom Amounts</button>
-                
-                <div id="custom-amounts-container" class="hidden" style="margin-top: 10px; margin-bottom: 10px; background: rgba(0,0,0,0.2); padding: 10px; border-radius: 6px;"></div>
-                <button type="button" id="btn-cancel-custom-dist" class="hidden secondary-btn" style="margin-top: 8px; margin-bottom: 8px; width: 100%; font-size: 0.85rem; padding: 0.5rem; background: rgba(239, 68, 68, 0.2); border-color: rgba(239, 68, 68, 0.5);">Revert to Equal Weights</button>
+
+                <button type="button" id="btn-customize-dist" class="secondary-btn btn-sm full-width">Configure Custom Amounts</button>
+                <div id="custom-amounts-container" class="custom-amounts-box hidden"></div>
+                <button type="button" id="btn-cancel-custom-dist" class="hidden secondary-btn btn-sm full-width btn-danger-outline">Revert to Equal Weights</button>
             </div>
 
             <div class="input-group">
-                <label for="investment">Initial Investment <sup class="info-icon" data-tooltip="The starting amount for the simulation">i</sup></label>
-                <div style="display: flex; gap: 0.5rem; align-items: center;">
-                    <select id="currency-select" style="flex: 0 0 70px; padding: 0.75rem 0.5rem;">
-                        <option value="INR" selected>₹</option>
-                        <option value="USD">$</option>
+                <label for="investment">Initial Investment (Base Currency)</label>
+                <div class="inline-pair">
+                    <select id="currency-select" class="ccy-select">
+                        <option value="INR" selected>₹ INR</option>
+                        <option value="USD">$ USD</option>
                     </select>
-                    <input type="number" id="investment" value="100000" min="100" style="flex: 1;">
+                    <input type="number" id="investment" value="100000" min="1" step="any">
                 </div>
             </div>
 
             <div class="input-group">
-                <label for="duration-val">Simulation Duration <sup class="info-icon" data-tooltip="How far into the future should we project the portfolio's performance? Max is 3 Years (756 Days).">i</sup></label>
-                <div style="display: flex; gap: 0.5rem; align-items: center;">
-                    <input type="number" id="duration-val" value="1" min="1" max="3" style="flex: 1;">
-                    <select id="duration-unit" style="flex: 1;">
+                <label for="duration-val">Horizon <sup class="info-icon" data-tooltip="Maximum horizon is 3 years (756 trading days).">i</sup></label>
+                <div class="inline-pair">
+                    <input type="number" id="duration-val" value="1" min="1" max="3">
+                    <select id="duration-unit">
                         <option value="years">Years</option>
                         <option value="months">Months</option>
                         <option value="days">Days</option>
                     </select>
                 </div>
-                <small id="duration-warning" class="hidden" style="color: #ef4444; margin-top: 4px;">Max duration is 3 Years.</small>
+                <small id="duration-warning" class="field-error hidden">Max duration is 3 Years (756 days).</small>
             </div>
 
             <div class="input-group">
-                <label for="var-slider">VaR Confidence: <span id="var-value-display">95</span>% <sup class="info-icon" data-tooltip="Value at Risk (VaR) is the maximum amount you expect to lose over the selected duration in normal markets. A 95% confidence means there is only a 5% historical chance of losing more than this amount.">i</sup></label>
+                <label for="var-slider">VaR Confidence: <span id="var-value-display" class="mono">95</span>% <sup class="info-icon" data-tooltip="VaR Loss = Initial Capital minus the worst percentile floor value. CVaR averages losses beyond that threshold.">i</sup></label>
                 <input type="range" id="var-slider" min="90" max="99" value="95" step="1">
-                <small>Higher confidence = lower percentile analyzed.</small>
             </div>
 
-            <button id="run-btn" class="primary-btn">Run Analysis</button>
+            <details class="advanced-box">
+                <summary>Quantitative Model Settings</summary>
+                <div class="advanced-grid">
+                    <div class="input-group">
+                        <label for="sim-model">Return Model</label>
+                        <select id="sim-model">
+                            <option value="gbm" selected>Log-Normal GBM</option>
+                            <option value="student_t">Student-t (Fat Tails)</option>
+                            <option value="bootstrap">Block Bootstrap</option>
+                        </select>
+                    </div>
+                    <div class="input-group">
+                        <label for="sim-drift">Drift Assumption</label>
+                        <select id="sim-drift">
+                            <option value="shrinkage" selected>Shrinkage (Recommended)</option>
+                            <option value="historical">Historical Sample</option>
+                            <option value="risk_free">Risk-Free Rate</option>
+                        </select>
+                    </div>
+                    <div class="input-group">
+                        <label for="sim-rebalance">Construction</label>
+                        <select id="sim-rebalance">
+                            <option value="buy_and_hold" selected>Buy & Hold</option>
+                            <option value="rebalanced_monthly">Monthly Rebalance</option>
+                            <option value="rebalanced_daily">Daily Rebalance</option>
+                        </select>
+                    </div>
+                    <div class="input-group">
+                        <label for="sim-count">Simulations</label>
+                        <select id="sim-count">
+                            <option value="1000">1,000 paths</option>
+                            <option value="2000" selected>2,000 paths</option>
+                            <option value="5000">5,000 paths</option>
+                            <option value="10000">10,000 paths</option>
+                        </select>
+                    </div>
+                    <div class="input-group">
+                        <label for="sim-seed">Random Seed (Optional)</label>
+                        <input type="number" id="sim-seed" placeholder="Auto" min="0" max="2147483647">
+                    </div>
+                </div>
+            </details>
+
+            <button type="button" id="run-btn" class="primary-btn full-width">Run Simulation</button>
 
             <div id="loading" class="hidden loading-indicator">
                 <div class="spinner"></div>
-                <p>Running 2,000 futures...</p>
+                <p>Simulating correlated paths...</p>
             </div>
-        </div>
+        </aside>
 
-        <div id="portfolio-main" class="results-panel">
-            <header>
-                <h2>Portfolio Risk Assessment</h2>
-                <p>We implement Monte Carlo simulations to forecast the future risk of your stock portfolio. By generating thousands of random market scenarios based on historical data, it calculates your Value at Risk (VaR).</p>
-                <p class="currently-simulating">Currently Simulating: <span id="simulated-tickers-display">None</span></p>
+        <section id="portfolio-main" class="results-panel">
+            <header class="results-header">
+                <div>
+                    <h1>Portfolio Risk Assessment</h1>
+                    <p class="subtitle">Vectorized log-return Monte Carlo with Ledoit-Wolf covariance shrinkage, antithetic variates, FX normalization, and stress testing.</p>
+                    <p class="currently-simulating mono">Active: <span id="simulated-tickers-display">None</span></p>
+                </div>
+                <div class="header-actions">
+                    <button type="button" id="btn-export-sim-csv" class="secondary-btn btn-sm">Export CSV</button>
+                    <button type="button" id="btn-share-sim" class="secondary-btn btn-sm">Share Link</button>
+                </div>
             </header>
 
-            <div class="results-grid hidden" id="results-container">
-                <div class="card glass-panel stat-card">
-                    <h3>Expected Value</h3>
-                    <h2 id="expected-value" class="text-gradient">$0.00</h2>
-                    <p>Average scenario</p>
+            <div id="portfolio-error" class="inline-error hidden"></div>
+            <div id="portfolio-warnings" class="warning-banner hidden"></div>
+
+            <div class="hidden" id="results-container">
+                <div class="kpi-ribbon">
+                    <div class="card glass-panel stat-card">
+                        <h3>Expected Value</h3>
+                        <div id="expected-value" class="kpi-value text-gradient mono">—</div>
+                        <p id="median-value" class="kpi-sub mono">Median: —</p>
+                    </div>
+                    <div class="card glass-panel stat-card">
+                        <h3>VaR Loss (<span id="var-confidence-label">95</span>%)</h3>
+                        <div id="var-loss-value" class="kpi-value text-danger mono">—</div>
+                        <p id="var-floor-sub" class="kpi-sub mono">Floor Value: —</p>
+                    </div>
+                    <div class="card glass-panel stat-card">
+                        <h3>CVaR / Expected Shortfall</h3>
+                        <div id="cvar-loss-value" class="kpi-value text-danger mono">—</div>
+                        <p id="cvar-floor-sub" class="kpi-sub mono">Avg Tail Value: —</p>
+                    </div>
+                    <div class="card glass-panel stat-card">
+                        <h3>Prob. of Loss</h3>
+                        <div id="prob-loss-value" class="kpi-value mono">—</div>
+                        <p id="max-dd-sub" class="kpi-sub mono">Exp. Max DD: —</p>
+                    </div>
+                    <div class="card glass-panel stat-card">
+                        <h3>Sharpe Ratio</h3>
+                        <div id="sharpe-value" class="kpi-value mono">—</div>
+                        <p id="sortino-sub" class="kpi-sub mono">Sortino: —</p>
+                    </div>
                 </div>
-                <div class="card glass-panel stat-card">
-                    <h3>Value at Risk (<span id="var-confidence-label">95</span>%)</h3>
-                    <h2 id="var-value" class="text-danger">$0.00</h2>
-                    <p>Worst case scenario</p>
+
+                <div class="meta-strip mono" id="sim-metadata"></div>
+
+                <div class="card glass-panel chart-card">
+                    <h3>Simulated Portfolio Trajectories</h3>
+                    <div class="chart-container">
+                        <canvas id="simulationChart"></canvas>
+                    </div>
                 </div>
-                <div class="card glass-panel advisor-card" style="grid-column: 1 / -1;">
-                    <h3>Risk Assessment Summary</h3>
-                    <p id="advisor-text" class="advisor-text">Simulation insights will appear here...</p>
+
+                <div class="two-col-grid">
+                    <div class="card glass-panel chart-card">
+                        <h3>Terminal Value Distribution</h3>
+                        <div class="chart-container chart-sm">
+                            <canvas id="histogramChart"></canvas>
+                        </div>
+                    </div>
+                    <div class="card glass-panel">
+                        <h3>Correlation Matrix (Ledoit-Wolf)</h3>
+                        <div id="correlation-heatmap" class="table-scroll"></div>
+                    </div>
                 </div>
-                <div class="card glass-panel chart-container" style="grid-column: 1 / -1;">
-                    <canvas id="simulationChart"></canvas>
+
+                <div class="card glass-panel">
+                    <h3>Component Risk Contribution (Exact Euler CVaR)</h3>
+                    <div id="component-risk-table" class="table-scroll"></div>
+                </div>
+
+                <div class="card glass-panel">
+                    <h3>Hypothetical Historical Stress Tests</h3>
+                    <div id="stress-tests-grid" class="stress-grid"></div>
+                </div>
+
+                <div class="card glass-panel advisor-card">
+                    <div class="advisor-header">
+                        <h3>Risk Assessment Summary</h3>
+                        <span id="advisor-meta" class="badge badge-muted mono">Waiting</span>
+                    </div>
+                    <p id="advisor-text" class="advisor-text">Simulation insights will load here after the charts render...</p>
                 </div>
             </div>
 
             <div id="placeholder" class="placeholder glass-panel">
-                <p>Select your portfolio and click <strong>Run Analysis</strong> to see the Monte Carlo paths.</p>
+                <p>Select or import holdings and click <strong>Run Simulation</strong> to analyze VaR, CVaR, drawdowns, correlations, and stress scenarios.</p>
             </div>
-        </div>
+        </section>
 
-        <!-- ================= OPTIONS VIEW ================= -->
-        <div id="options-controls" class="controls-panel glass-panel hidden">
-            <h2>Options Pricing Calculator</h2>
+        <!-- ================= 02: OPTIONS PRICING VIEW ================= -->
+        <aside id="options-controls" class="controls-panel glass-panel hidden">
+            <div class="panel-heading">
+                <h2>Options Terminal</h2>
+                <span class="badge badge-muted mono">BSM / CRR</span>
+            </div>
+
             <div class="input-group">
                 <label for="opt-ticker">Asset Ticker</label>
-                <div style="display: flex; gap: 10px;">
-                    <input type="text" id="opt-ticker" placeholder="e.g. RELIANCE.NS" value="RELIANCE.NS" style="flex: 1;">
-                    <select id="opt-currency-select" style="flex: 0 0 95px; padding: 0.75rem 0.5rem;">
-                        <option value="INR" selected>INR (₹)</option>
-                        <option value="USD">USD ($)</option>
+                <div class="inline-pair">
+                    <input type="text" id="opt-ticker" placeholder="e.g. RELIANCE.NS or AAPL" value="RELIANCE.NS">
+                    <select id="opt-currency-select" class="ccy-select" title="Auto-synced from resolved exchange">
+                        <option value="INR" selected>₹ INR</option>
+                        <option value="USD">$ USD</option>
                     </select>
                 </div>
             </div>
-            <div class="input-group">
-                <label for="opt-strike">Strike Price</label>
-                <input type="number" id="opt-strike" placeholder="e.g. 1500" value="1500" step="1">
+            <div class="two-col-compact">
+                <div class="input-group">
+                    <label for="opt-strike">Strike Price</label>
+                    <input type="number" id="opt-strike" value="1500" step="any" min="0.01">
+                </div>
+                <div class="input-group">
+                    <label for="opt-days">Days to Expiry</label>
+                    <input type="number" id="opt-days" value="30" min="0" max="1825">
+                </div>
             </div>
-            <div class="input-group">
-                <label for="opt-days">Days to Expiry</label>
-                <input type="number" id="opt-days" value="30">
+            <div class="two-col-compact">
+                <div class="input-group">
+                    <label for="opt-vol">Volatility (%) <sup class="info-icon" data-tooltip="Leave blank to use realized log-return volatility.">i</sup></label>
+                    <input type="number" id="opt-vol" placeholder="Auto (Hist.)" step="0.1" min="0.1" max="500">
+                </div>
+                <div class="input-group">
+                    <label for="opt-style">Exercise Style</label>
+                    <select id="opt-style">
+                        <option value="auto" selected>Auto (by Exchange)</option>
+                        <option value="european">European (BSM)</option>
+                        <option value="american">American (CRR Tree)</option>
+                    </select>
+                </div>
             </div>
-            <div class="input-group">
-                <label for="opt-vol">Implied Volatility (%) <sup class="info-icon" data-tooltip="Leave empty to use historical">i</sup></label>
-                <input type="number" id="opt-vol" placeholder="Leave empty for historical">
+            <div class="two-col-compact">
+                <div class="input-group">
+                    <label for="opt-rate">Risk-Free Rate (%)</label>
+                    <input type="number" id="opt-rate" placeholder="Auto (Region)" step="0.05" min="-5" max="25">
+                </div>
+                <div class="input-group">
+                    <label for="opt-div">Dividend Yield (%)</label>
+                    <input type="number" id="opt-div" value="0" step="0.1" min="0" max="50">
+                </div>
             </div>
-            <button id="run-options-btn" class="primary-btn" style="width: 100%;">Calculate Price</button>
-        </div>
 
-        <div id="options-main" class="results-panel hidden">
-            <header>
-                <h2>Black-Scholes Options Pricing</h2>
-                <p>Calculates the theoretical fair price of European call and put options, along with risk sensitivities.</p>
-                <p class="currently-simulating">Underlying Price: <span id="opt-current-price">N/A</span> | Volatility: <span id="opt-current-vol">N/A</span></p>
+            <button type="button" id="run-options-btn" class="primary-btn full-width">Calculate Price</button>
+
+            <details class="advanced-box">
+                <summary>Implied Volatility Solver</summary>
+                <div class="advanced-grid">
+                    <div class="two-col-compact">
+                        <div class="input-group">
+                            <label for="iv-option-type">Type</label>
+                            <select id="iv-option-type">
+                                <option value="call">Call</option>
+                                <option value="put">Put</option>
+                            </select>
+                        </div>
+                        <div class="input-group">
+                            <label for="iv-market-price">Market Price</label>
+                            <input type="number" id="iv-market-price" placeholder="e.g. 42.5" step="any" min="0.01">
+                        </div>
+                    </div>
+                    <button type="button" id="btn-solve-iv" class="secondary-btn btn-sm full-width">Solve IV (Brent)</button>
+                    <p id="iv-solver-result" class="muted mono small-text"></p>
+                </div>
+            </details>
+
+            <details class="advanced-box">
+                <summary>Multi-Leg Strategy Builder</summary>
+                <div class="advanced-grid">
+                    <div class="input-group">
+                        <label for="strategy-preset">Preset Structure</label>
+                        <select id="strategy-preset">
+                            <option value="iron_condor">Iron Condor</option>
+                            <option value="bull_call_spread">Bull Call Spread</option>
+                            <option value="bear_put_spread">Bear Put Spread</option>
+                            <option value="long_straddle">Long Straddle</option>
+                            <option value="long_strangle">Long Strangle</option>
+                            <option value="covered_call">Covered Call</option>
+                        </select>
+                    </div>
+                    <button type="button" id="btn-run-strategy" class="secondary-btn btn-sm full-width">Analyze Strategy</button>
+                </div>
+            </details>
+
+            <details class="advanced-box">
+                <summary>Live Option Chain (US / Available)</summary>
+                <div class="advanced-grid">
+                    <button type="button" id="btn-load-chain" class="secondary-btn btn-sm full-width">Load Chain</button>
+                    <select id="chain-expiry-select" class="hidden"></select>
+                </div>
+            </details>
+        </aside>
+
+        <section id="options-main" class="results-panel hidden">
+            <header class="results-header">
+                <div>
+                    <h1>Options Pricing & Greeks</h1>
+                    <p class="subtitle">Black-Scholes-Merton with dividend yield, CRR binomial American pricing, 2nd-order Greeks, Net P&L breakevens, and multi-leg strategies.</p>
+                    <p class="currently-simulating mono">Spot: <span id="opt-current-price">N/A</span>  ·  Vol: <span id="opt-current-vol">N/A</span>  ·  <span id="opt-meta-style">—</span></p>
+                </div>
             </header>
-        
-            <div class="results-grid hidden" id="options-results-container">
-                <div class="card glass-panel stat-card">
-                    <h3>Theoretical Call Price</h3>
-                    <h2 id="call-price-display" class="text-gradient">$0.00</h2>
+
+            <div id="options-error" class="inline-error hidden"></div>
+            <div id="options-warnings" class="warning-banner hidden"></div>
+
+            <div class="hidden" id="options-results-container">
+                <div class="kpi-ribbon two-up">
+                    <div class="card glass-panel stat-card">
+                        <h3>Theoretical Call Price</h3>
+                        <div id="call-price-display" class="kpi-value text-gradient mono">—</div>
+                        <p id="call-ee-sub" class="kpi-sub mono">BE: — · PoP: —</p>
+                    </div>
+                    <div class="card glass-panel stat-card">
+                        <h3>Theoretical Put Price</h3>
+                        <div id="put-price-display" class="kpi-value text-danger mono">—</div>
+                        <p id="put-ee-sub" class="kpi-sub mono">BE: — · PoP: —</p>
+                    </div>
                 </div>
-                <div class="card glass-panel stat-card">
-                    <h3>Theoretical Put Price</h3>
-                    <h2 id="put-price-display" class="text-danger">$0.00</h2>
-                </div>
-                
-                <div class="card glass-panel" style="grid-column: 1 / -1;">
-                    <h3>The Greeks (Risk Analysis)</h3>
-                    <div style="display: flex; gap: 20px; flex-wrap: wrap; margin-top: 15px;">
-                        <div style="flex: 1; background: rgba(0,0,0,0.2); padding: 15px; border-radius: 8px;">
-                            <h4 style="margin-bottom: 10px; color: #38bdf8;">Call Option</h4>
-                            <p><strong>Delta:</strong> <span id="call-delta">0</span></p>
-                            <p><strong>Gamma:</strong> <span id="call-gamma">0</span></p>
-                            <p><strong>Theta:</strong> <span id="call-theta">0</span></p>
-                            <p><strong>Vega:</strong> <span id="call-vega">0</span></p>
+
+                <div class="card glass-panel">
+                    <h3>The Greeks (1st & 2nd Order)</h3>
+                    <div class="two-col-grid">
+                        <div class="greek-box">
+                            <h4 class="text-cyan">Call Option</h4>
+                            <div class="greek-grid mono">
+                                <div><span>Delta</span><strong id="call-delta">—</strong></div>
+                                <div><span>Gamma</span><strong id="call-gamma">—</strong></div>
+                                <div><span>Theta /d</span><strong id="call-theta">—</strong></div>
+                                <div><span>Vega /1%</span><strong id="call-vega">—</strong></div>
+                                <div><span>Rho /1%</span><strong id="call-rho">—</strong></div>
+                                <div><span>Vanna</span><strong id="call-vanna">—</strong></div>
+                                <div><span>Vomma</span><strong id="call-vomma">—</strong></div>
+                                <div><span>Charm /d</span><strong id="call-charm">—</strong></div>
+                            </div>
                         </div>
-                        <div style="flex: 1; background: rgba(0,0,0,0.2); padding: 15px; border-radius: 8px;">
-                            <h4 style="margin-bottom: 10px; color: #ef4444;">Put Option</h4>
-                            <p><strong>Delta:</strong> <span id="put-delta">0</span></p>
-                            <p><strong>Gamma:</strong> <span id="put-gamma">0</span></p>
-                            <p><strong>Theta:</strong> <span id="put-theta">0</span></p>
-                            <p><strong>Vega:</strong> <span id="put-vega">0</span></p>
+                        <div class="greek-box">
+                            <h4 class="text-danger">Put Option</h4>
+                            <div class="greek-grid mono">
+                                <div><span>Delta</span><strong id="put-delta">—</strong></div>
+                                <div><span>Gamma</span><strong id="put-gamma">—</strong></div>
+                                <div><span>Theta /d</span><strong id="put-theta">—</strong></div>
+                                <div><span>Vega /1%</span><strong id="put-vega">—</strong></div>
+                                <div><span>Rho /1%</span><strong id="put-rho">—</strong></div>
+                                <div><span>Vanna</span><strong id="put-vanna">—</strong></div>
+                                <div><span>Vomma</span><strong id="put-vomma">—</strong></div>
+                                <div><span>Charm /d</span><strong id="put-charm">—</strong></div>
+                            </div>
                         </div>
                     </div>
                 </div>
 
-                <div class="card glass-panel" style="grid-column: 1 / -1; margin-top: 5px;">
-                    <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 1rem; flex-wrap: wrap; gap: 10px;">
-                        <h3>P&L Payoff Visualizer</h3>
-                        <div style="display: flex; gap: 5px; background: rgba(0,0,0,0.3); padding: 4px; border-radius: 8px;">
-                            <button id="payoff-call-btn" class="secondary-btn" style="padding: 0.4rem 1rem; font-size: 0.85rem; border: none;">Call</button>
-                            <button id="payoff-put-btn" class="secondary-btn" style="padding: 0.4rem 1rem; font-size: 0.85rem; border: none;">Put</button>
-                            <button id="payoff-combined-btn" class="primary-btn" style="padding: 0.4rem 1rem; font-size: 0.85rem; margin-top: 0;">Combined</button>
+                <div class="card glass-panel chart-card">
+                    <div class="chart-toolbar">
+                        <h3>Payoff Visualizer</h3>
+                        <div class="toolbar-controls">
+                            <div class="seg-group" role="group" aria-label="Curve metric">
+                                <button type="button" id="curve-pnl-btn" class="seg-btn active">Net P&L</button>
+                                <button type="button" id="curve-value-btn" class="seg-btn">Option Value</button>
+                            </div>
+                            <div class="seg-group" role="group" aria-label="Option side">
+                                <button type="button" id="payoff-call-btn" class="seg-btn">Call</button>
+                                <button type="button" id="payoff-put-btn" class="seg-btn">Put</button>
+                                <button type="button" id="payoff-combined-btn" class="seg-btn active">Combined</button>
+                            </div>
                         </div>
                     </div>
-                    <div class="chart-container" style="height: 350px;">
+                    <div class="chart-container chart-md">
                         <canvas id="optionsChart"></canvas>
                     </div>
                 </div>
+
+                <div class="card glass-panel chart-card">
+                    <h3>Multi-Leg Strategy Payoff</h3>
+                    <div id="strategy-summary"></div>
+                    <div id="strategy-legs-wrap"></div>
+                    <div class="chart-container chart-sm">
+                        <canvas id="strategyChart"></canvas>
+                    </div>
+                </div>
+
+                <div class="card glass-panel">
+                    <h3>Live Option Chain Calls (click Use to populate)</h3>
+                    <div id="chain-table-wrap" class="table-scroll">
+                        <p class="muted small-text">Click "Load Chain" in the left rail to inspect live strikes and implied volatility.</p>
+                    </div>
+                </div>
             </div>
-            
+
             <div id="options-placeholder" class="placeholder glass-panel">
-                <p>Enter an option contract and click <strong>Calculate</strong> to view pricing and risk.</p>
+                <p>Enter an option contract and click <strong>Calculate Price</strong> to compute fair value, 1st/2nd-order Greeks, breakevens, and Net P&L curves.</p>
             </div>
-        </div>
+        </section>
 
-        <!-- ================= IDEAS VIEW ================= -->
-        <div id="ideas-controls" class="controls-panel glass-panel hidden">
-            <h2>Market Screener</h2>
+        <!-- ================= 03: MARKET SCREENER VIEW ================= -->
+        <aside id="ideas-controls" class="controls-panel glass-panel hidden">
+            <div class="panel-heading">
+                <h2>Market Screener</h2>
+                <span class="badge badge-muted mono">Wilder Tech</span>
+            </div>
+
             <div class="input-group">
-                <label for="ideas-tickers">Target Stocks</label>
+                <label for="ideas-tickers">Target Stocks (Max 25)</label>
                 <input type="text" id="ideas-tickers" placeholder="e.g. RELIANCE.NS, TCS.NS" value="RELIANCE.NS, TCS.NS, INFY.NS">
+                <button type="button" id="btn-use-portfolio-tickers" class="secondary-btn btn-sm full-width">Use Portfolio Holdings</button>
             </div>
 
-            <div class="csv-upload-box" id="ideas-csv-box" style="margin-bottom: 12px;">
+            <label class="checkbox-row">
+                <input type="checkbox" id="ideas-prefer-nse">
+                <span>Prefer NSE (.NS) for bare Indian symbols</span>
+            </label>
+
+            <div class="csv-upload-box" id="ideas-csv-box">
                 <div class="csv-upload-header">
-                    <span class="csv-upload-title">📂 Import Tickers (CSV)</span>
-                    <button type="button" class="btn-open-csv-guide text-link-btn" title="View supported formats">Format Guide</button>
+                    <span class="csv-upload-title">Import Tickers (CSV)</span>
+                    <button type="button" class="btn-open-csv-guide text-link-btn">Format Guide</button>
                 </div>
                 <div class="drop-zone" id="ideas-drop-zone">
                     <input type="file" id="ideas-csv-input" accept=".csv" style="display: none;">
@@ -266,76 +502,49 @@
                 </div>
                 <div id="ideas-csv-status" class="csv-status-banner hidden"></div>
             </div>
-            
-            <button id="run-ideas-btn" class="primary-btn" style="width: 100%; margin-top: 10px;">Scan & Generate Ideas</button>
-        </div>
 
-        <div id="ideas-main" class="results-panel hidden">
-            <header>
-                <h2>AI Market Scanner & Trade Insights</h2>
-                <p>Our quantitative engine fetches live data, calculates technical indicators (<a href="https://www.investopedia.com/terms/r/rsi.asp" target="_blank" style="color: #38bdf8; text-decoration: none; border-bottom: 1px dotted #38bdf8;">RSI</a>, <a href="https://www.investopedia.com/terms/m/macd.asp" target="_blank" style="color: #38bdf8; text-decoration: none; border-bottom: 1px dotted #38bdf8;">MACD</a>, <a href="https://www.investopedia.com/terms/m/movingaverage.asp" target="_blank" style="color: #38bdf8; text-decoration: none; border-bottom: 1px dotted #38bdf8;">Moving Averages</a>), and uses our intelligent AI strategist to generate actionable insights.</p>
+            <button type="button" id="run-ideas-btn" class="primary-btn full-width">Scan Technicals</button>
+            <button type="button" id="btn-generate-ai-ideas" class="secondary-btn btn-sm full-width hidden">Generate AI Commentary</button>
+        </aside>
+
+        <section id="ideas-main" class="results-panel hidden">
+            <header class="results-header">
+                <div>
+                    <h1>Quantitative Market Screener</h1>
+                    <p class="subtitle">Parallel technical analysis featuring Wilder's RSI(14), MACD, ATR(14), Bollinger %B, ADX(14), Beta, HV Percentile, and earnings IV-crush alerts.</p>
+                </div>
             </header>
+
+            <div id="ideas-error" class="inline-error hidden"></div>
 
             <div id="ideas-loading" class="hidden loading-indicator">
                 <div class="spinner"></div>
-                <p>Scanning market data and generating AI analysis...</p>
+                <p>Fetching market data & computing indicators in parallel...</p>
             </div>
 
-            <div class="results-grid hidden" id="ideas-results-container" style="grid-template-columns: 1fr;">
-                <!-- Ideas cards will be injected here -->
-            </div>
+            <div class="results-stack hidden" id="ideas-results-container"></div>
 
             <div id="ideas-placeholder" class="placeholder glass-panel">
-                <p>Enter a basket of stocks and click <strong>Scan</strong> to generate Trade Insights.</p>
+                <p>Enter a basket of stocks and click <strong>Scan Technicals</strong> to inspect multi-factor technical scorecards.</p>
             </div>
-        </div>
+        </section>
 
     </main>
-
-    <!-- About Section -->
-    <section class="about-section">
-        <div class="about-content">
-            <div class="about-header">
-                <div class="nav-kicker">Methodology · 04</div>
-                <h2>About <span class="text-gradient">OmniQuant</span></h2>
-                <p>Built for precision. OmniQuant unifies classical financial mathematics with modern quantitative technical analysis to help you make informed decisions.</p>
-            </div>
-            
-            <div class="about-grid">
-                <div class="glass-panel about-card">
-                    <div class="about-icon">01</div>
-                    <h3>Monte Carlo Simulations</h3>
-                    <p>We generate thousands of random walks using Geometric Brownian Motion based on a stock's historical drift and volatility. This allows us to accurately compute the <strong>Value at Risk (VaR)</strong>, helping you understand your maximum expected downside in normal market conditions.</p>
-                </div>
-                <div class="glass-panel about-card">
-                    <div class="about-icon">02</div>
-                    <h3>Black-Scholes Pricing</h3>
-                    <p>Our options pricer implements the classical Black-Scholes partial differential equation to determine the theoretical fair value of European contracts. We also compute first and second-order derivatives (The Greeks) to measure sensitivity to price, time decay, and implied volatility.</p>
-                </div>
-                <div class="glass-panel about-card">
-                    <div class="about-icon">03</div>
-                    <h3>Quantitative Screening</h3>
-                    <p>The screener fetches live market data to compute technical indicators like the Relative Strength Index (RSI), Moving Average Convergence Divergence (MACD), and 50-day Simple Moving Averages. These metrics are fed into our proprietary algorithmic intelligence engine to recommend actionable strategies.</p>
-                </div>
-            </div>
-        </div>
-    </section>
 
     <!-- CSV Format Guidance & Troubleshooting Modal -->
     <div id="csv-guide-modal" class="modal-overlay hidden">
         <div class="modal-card glass-panel">
             <div class="modal-header">
                 <div>
-                    <h3 style="margin: 0; font-size: 1.25rem; color: #f8fafc;">Supported CSV Formats</h3>
-                    <p style="margin: 4px 0 0; font-size: 0.85rem; color: #94a3b8;">Upload your portfolio directly from Zerodha Kite, Groww, or a custom CSV.</p>
+                    <h3>Supported CSV Formats</h3>
+                    <p class="muted small-text">Upload holdings directly from Zerodha Kite, Groww, or a custom CSV.</p>
                 </div>
                 <button type="button" id="btn-close-csv-modal" class="modal-close-btn" aria-label="Close modal">&times;</button>
             </div>
 
-            <!-- Error Diagnostic Banner (shown dynamically if an upload fails) -->
             <div id="csv-diagnostic-banner" class="diagnostic-banner hidden">
-                <div class="diagnostic-title">⚠️ Upload Error / Unrecognized Format</div>
-                <p id="csv-diagnostic-msg" style="margin: 4px 0 0; font-size: 0.85rem; color: #fca5a5; line-height: 1.4;"></p>
+                <div class="diagnostic-title">Upload Error / Unrecognized Format</div>
+                <p id="csv-diagnostic-msg" class="diagnostic-msg"></p>
             </div>
 
             <div class="modal-body">
@@ -344,22 +553,21 @@
                         <span class="format-badge zerodha-badge">Zerodha Kite</span>
                         <span class="format-sub">Direct Holdings Export</span>
                     </div>
-                    <p class="format-desc">Download directly from <em>Kite &rarr; Portfolio &rarr; Holdings &rarr; Download CSV</em>. No edits needed.</p>
-                    <div class="code-preview">Instrument, Qty., Avg. cost, LTP, Cur. val, P&L, Net chg.
+                    <p class="format-desc">Uses <strong>Cur. val</strong> (current market value) for forward VaR weighting, falling back to Qty × Avg. cost only if absent.</p>
+                    <div class="code-preview">Instrument, Qty., Avg. cost, LTP, Cur. val, P&amp;L, Net chg.
 INFY, 15, 1420.50, 1510.00, 22650.00, 1342.50, +6.3%
-TCS, 10, 3850.00, 3920.00, 39200.00, 700.00, +1.8%
-RELIANCE, 20, 2450.00, 2520.00, 50400.00, 1400.00, +2.8%</div>
+TCS, 10, 3850.00, 3920.00, 39200.00, 700.00, +1.8%</div>
                 </div>
 
                 <div class="format-card">
                     <div class="format-header">
                         <span class="format-badge groww-badge">Groww</span>
-                        <span class="format-sub">Direct Holdings Export</span>
+                        <span class="format-sub">ISIN-Aware Holdings Export</span>
                     </div>
-                    <p class="format-desc">Download directly from <em>Groww &rarr; Stocks &rarr; Holdings &rarr; Export CSV</em>.</p>
+                    <p class="format-desc">Resolves company names using the <strong>ISIN</strong> column against the NSE master and weights by <strong>Current Value</strong>.</p>
                     <div class="code-preview">Stock Name, ISIN, Quantity, Average Price, Invested Value, Current Value
 Reliance Industries, INE002A01018, 20, 2450.00, 49000.00, 50400.00
-HDFC Bank, INE040A01034, 30, 1520.00, 45600.00, 47100.00</div>
+Mahindra &amp; Mahindra, INE101A01026, 10, 2800.00, 28000.00, 29500.00</div>
                 </div>
 
                 <div class="format-card">
@@ -367,33 +575,23 @@ HDFC Bank, INE040A01034, 30, 1520.00, 45600.00, 47100.00</div>
                         <span class="format-badge standard-badge">Standard CSV</span>
                         <span class="format-sub">Custom Portfolios</span>
                     </div>
-                    <p class="format-desc">Simple 2-column format for custom portfolios or global stocks.</p>
+                    <p class="format-desc">Simple 2-column format supporting mixed global and Indian tickers.</p>
                     <div class="code-preview">Ticker, Amount
 RELIANCE.NS, 50000
 TCS.NS, 40000
-AAPL, 35000
-MSFT, 25000</div>
-                </div>
-
-                <div class="format-notes">
-                    <h5 style="margin: 0 0 6px 0; color: #38bdf8; font-size: 0.9rem;">✨ Smart Engine Features:</h5>
-                    <ul style="margin: 0; padding-left: 18px; font-size: 0.82rem; color: #cbd5e1; line-height: 1.6;">
-                        <li><strong>Auto-Exchange Detection:</strong> Indian stock names (e.g. <code>TCS</code>, <code>INFY</code>) automatically receive the <code>.NS</code> suffix required by market feeds.</li>
-                        <li><strong>Currency & Comma Cleanser:</strong> Currency symbols (<code>₹</code>, <code>$</code>) and formatting commas (<code>1,50,000</code>) are automatically parsed.</li>
-                        <li><strong>Safe Row Filtering:</strong> Summary rows (<code>Total</code>, <code>Grand Total</code>) and header disclaimers are cleanly bypassed.</li>
-                    </ul>
+AAPL, 35000</div>
                 </div>
             </div>
 
             <div class="modal-footer">
-                <button type="button" id="btn-download-sample-csv" class="secondary-btn" style="display: flex; align-items: center; gap: 6px; font-size: 0.85rem;">
-                    <span>📥</span> Download Sample Template
-                </button>
-                <button type="button" id="btn-dismiss-csv-modal" class="primary-btn" style="margin-top: 0; padding: 0.5rem 1.5rem; font-size: 0.85rem;">Got it</button>
+                <button type="button" id="btn-download-sample-csv" class="secondary-btn btn-sm">Download Sample CSV</button>
+                <button type="button" id="btn-dismiss-csv-modal" class="primary-btn btn-sm">Got it</button>
             </div>
         </div>
     </div>
 
-    <script src="main.js?v=11"></script>
+    <div id="toast-container" class="toast-container" aria-live="polite"></div>
+
+    <script type="module" src="js/app.js?v=20"></script>
 </body>
 </html>
