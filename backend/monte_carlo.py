@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import math
+import secrets
 from typing import Any
 
 import numpy as np
@@ -251,7 +252,7 @@ def _simulate_from_prices(
     )
 
     if seed is None:
-        seed = int(np.random.SeedSequence().entropy % (2**31 - 1))
+        seed = secrets.randbelow(2**31 - 1)
     rng = np.random.default_rng(seed)
 
     # Chunk simulations to keep peak memory small even for 20k sims x 756 days x 25 assets
