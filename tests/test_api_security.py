@@ -52,6 +52,11 @@ class TestApiSecurityAndFlows(unittest.TestCase):
         )
         self.assertIn("x-request-id", resp.headers)
 
+        # Ensure modular JS and CSS assets are served cleanly by FastAPI too (Vercel fallback)
+        for asset in ("/style.css", "/favicon.svg", "/js/app.js"):
+            asset_resp = self.client.get(asset)
+            self.assertEqual(asset_resp.status_code, 200, asset)
+
     def test_health_and_ready_endpoints(self) -> None:
         self.assertEqual(self.client.get("/api/ping").status_code, 204)
         self.assertEqual(self.client.get("/api/health").json()["status"], "ok")

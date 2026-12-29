@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import logging
-import os
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -520,7 +519,8 @@ def narrate_trade_ideas(req: NarrateIdeasRequest, request: Request) -> JSONRespo
     return _safe_json({"ai_analysis": analysis, "disclaimer": EDUCATIONAL_DISCLAIMER})
 
 
-# Serve frontend statically for local dev and Docker (Vercel handles static files at the Edge).
+# Serve frontend statically across local dev, Docker, and Vercel.
+# (Vercel also supports FastAPI StaticFiles promotion and forwards non-API paths here.)
 _FRONTEND_DIR = Path(__file__).resolve().parent.parent / "frontend"
-if settings.enable_local_static and not os.getenv("VERCEL") and _FRONTEND_DIR.is_dir():
+if settings.enable_local_static and _FRONTEND_DIR.is_dir():
     app.mount("/", StaticFiles(directory=str(_FRONTEND_DIR), html=True), name="frontend")
