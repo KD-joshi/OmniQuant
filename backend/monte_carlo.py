@@ -114,7 +114,12 @@ def fetch_data(
     histories, errors = prov.fetch_many(unique, lookback_days=lookback_days, prefer_nse=prefer_nse)
     if errors:
         raise ValueError(f"Could not fetch data for: {', '.join(errors)}")
-    prices, _ = align_and_convert_prices(histories, base_currency=base_currency, provider=prov, lookback_days=lookback_days)
+    prices, _ = align_and_convert_prices(
+        histories,
+        base_currency=base_currency,
+        provider=prov,
+        lookback_days=lookback_days,
+    )
     return prices
 
 
@@ -164,12 +169,16 @@ def _sample_chunk_log_returns(
         eff_block = max(1, min(block_size, n_hist))
         n_blocks = math.ceil(num_days / eff_block)
         # Re-center historical returns to match the selected drift assumption
-        centered = hist_log_returns - np.mean(hist_log_returns, axis=0, keepdims=True) + daily_drift[None, :]
+        centered = (
+            hist_log_returns
+            - np.mean(hist_log_returns, axis=0, keepdims=True)
+            + daily_drift[None, :]
+        )
         starts = rng.integers(0, n_hist, size=(n_blocks, chunk_size))
         offsets = np.arange(eff_block)[:, None, None]
         idx = (starts[None, :, :] + offsets) % n_hist  # (eff_block, n_blocks, chunk_size)
         idx = idx.transpose(1, 0, 2).reshape(n_blocks * eff_block, chunk_size)[:num_days]
-        # centered[idx] -> (num_days, chunk_size, num_assets) -> transpose to (num_days, num_assets, chunk_size)
+        # Transpose (num_days, chunk_size, num_assets) -> (num_days, num_assets, chunk_size)
         return np.transpose(centered[idx], (0, 2, 1))
 
     if antithetic:
@@ -216,7 +225,11 @@ def _simulate_from_prices(
 ) -> dict[str, Any]:
     """Pure deterministic simulation engine operating on an aligned price DataFrame."""
     ordered_prices = prices[tickers].astype(float)
-    log_returns_df = np.log(ordered_prices / ordered_prices.shift(1)).replace([np.inf, -np.inf], np.nan).dropna()
+    log_returns_df = (
+        np.log(ordered_prices / ordered_prices.shift(1))
+        .replace([np.inf, -np.inf], np.nan)
+        .dropna()
+    )
     if len(log_returns_df) < 3:
         raise ValueError("Not enough valid return observations to run simulation.")
 
@@ -362,7 +375,9 @@ def _simulate_from_prices(
         if expected_value > 0 and horizon_years > 0
         else 0.0
     )
-    sharpe_ratio = float((ann_expected_return - risk_free_rate) / ann_vol) if ann_vol > 1e-12 else 0.0
+    sharpe_ratio = (
+        float((ann_expected_return - risk_free_rate) / ann_vol) if ann_vol > 1e-12 else 0.0
+    )
 
     hist_port_log = log_returns @ w
     mar_daily = risk_free_rate / trading_days_per_year
@@ -387,7 +402,9 @@ def _simulate_from_prices(
             "weight_pct": float(w[i] * 100.0),
             "standalone_vol_pct": float(standalone_vol * 100.0),
             "component_cvar": comp_loss,
-            "risk_contribution_pct": float((comp_loss / denom) * 100.0) if cvar_loss > 0 else float(w[i] * 100.0),
+            "risk_contribution_pct": (
+                float((comp_loss / denom) * 100.0) if cvar_loss > 0 else float(w[i] * 100.0)
+            ),
         })
 
     # Correlation matrix from shrunk covariance
@@ -405,10 +422,26 @@ def _simulate_from_prices(
 
     # Hypothetical volatility-scaled historical stress tests
     stress_defs = [
-        ("2008 Global Financial Crisis", -0.38, "Severe systemic equity drawdown (~18% baseline market vol)."),
-        ("COVID-19 Shock (Mar 2020)", -0.30, "Rapid liquidity crunch across global risk assets."),
-        ("2022 Rate-Hike Selloff", -0.22, "Valuation compression under aggressive monetary tightening."),
-        ("Flash Crash Scenario", -0.12, "Sudden short-term volatility spike and correlation convergence."),
+        (
+            "2008 Global Financial Crisis",
+            -0.38,
+            "Severe systemic equity drawdown (~18% baseline market vol).",
+        ),
+        (
+            "COVID-19 Shock (Mar 2020)",
+            -0.30,
+            "Rapid liquidity crunch across global risk assets.",
+        ),
+        (
+            "2022 Rate-Hike Selloff",
+            -0.22,
+            "Valuation compression under aggressive monetary tightening.",
+        ),
+        (
+            "Flash Crash Scenario",
+            -0.12,
+            "Sudden short-term volatility spike and correlation convergence.",
+        ),
     ]
     baseline_vol = 0.18
     stress_tests = []
@@ -501,7 +534,11 @@ def run_portfolio_analysis(
         raise ValueError("Initial investment must be positive.")
 
     prov = provider or get_market_data_provider()
-    histories, errors = prov.fetch_many(unique_tickers, lookback_days=lookback_days, prefer_nse=prefer_nse)
+    histories, errors = prov.fetch_many(
+        unique_tickers,
+        lookback_days=lookback_days,
+        prefer_nse=prefer_nse,
+    )
     if errors:
         raise ValueError(f"Could not fetch data for: {', '.join(errors)}")
 
@@ -511,7 +548,11 @@ def run_portfolio_analysis(
         provider=prov,
         lookback_days=lookback_days,
     )
-    rf = risk_free_rate if risk_free_rate is not None else get_settings().default_risk_free_rate(currency)
+    rf = (
+        risk_free_rate
+        if risk_free_rate is not None
+        else get_settings().default_risk_free_rate(currency)
+    )
     crypto_flags = [is_crypto_ticker(histories[t].resolved_ticker) for t in unique_tickers]
 
     result = _simulate_from_prices(
@@ -574,10 +615,16 @@ def run_simulation(
         w = w / np.sum(w)
 
     ordered = prices[unique].astype(float)
-    log_r = np.log(ordered / ordered.shift(1)).replace([np.inf, -np.inf], np.nan).dropna().to_numpy(dtype=float)
+    log_r = (
+        np.log(ordered / ordered.shift(1))
+        .replace([np.inf, -np.inf], np.nan)
+        .dropna()
+        .to_numpy(dtype=float)
+    )
     cov_daily, _ = ledoit_wolf_covariance(log_r)
     L = nearest_psd_cholesky(cov_daily)
-    daily_drift = _calibrate_drift(log_r, cov_daily, drift_model, 0.0425, 252, any(is_crypto_ticker(t) for t in unique))
+    has_crypto = any(is_crypto_ticker(t) for t in unique)
+    daily_drift = _calibrate_drift(log_r, cov_daily, drift_model, 0.0425, 252, has_crypto)
     rng = np.random.default_rng(seed)
 
     chunk_log_r = _sample_chunk_log_returns(

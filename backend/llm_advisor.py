@@ -1,4 +1,4 @@
-"""LLM advisor using modern google-genai SDK + active Groq models with Pydantic validation and compliant fallbacks."""
+"""LLM advisor using google-genai SDK + active Groq models with Pydantic validation."""
 
 from __future__ import annotations
 
@@ -20,7 +20,7 @@ EDUCATIONAL_DISCLAIMER = (
     "Past performance does not guarantee future results."
 )
 
-# Strictly allow-listed metric keys forwarded to LLMs (blocks prompt injection via unexpected fields)
+# Allow-listed metric keys forwarded to LLMs (blocks prompt injection via extra fields)
 _SAFE_METRIC_KEYS = (
     "current_price",
     "currency",
@@ -59,7 +59,9 @@ def _currency_symbol(currency: str) -> str:
     return "₹" if currency.upper() == "INR" else "$"
 
 
-def _sanitize_market_data_for_prompt(market_data: dict[str, dict[str, Any]]) -> dict[str, dict[str, Any]]:
+def _sanitize_market_data_for_prompt(
+    market_data: dict[str, dict[str, Any]],
+) -> dict[str, dict[str, Any]]:
     sanitized: dict[str, dict[str, Any]] = {}
     for ticker, data in market_data.items():
         clean_t = str(ticker).strip().upper()[:18]
@@ -155,14 +157,25 @@ def get_algorithmic_advice(
     confidence = 100.0 - var_percentile
     sym = _currency_symbol(currency)
     horizon = format_horizon(num_days)
-    expected_return_pct = ((expected_value / initial_investment) - 1.0) * 100.0 if initial_investment > 0 else 0.0
+    expected_return_pct = (
+        ((expected_value / initial_investment) - 1.0) * 100.0
+        if initial_investment > 0
+        else 0.0
+    )
     var_loss_pct = (var_loss / initial_investment) * 100.0 if initial_investment > 0 else 0.0
 
     extra_tail = ""
     if cvar_loss is not None:
         cvar_pct = (cvar_loss / initial_investment) * 100.0 if initial_investment > 0 else 0.0
-        extra_tail = f" Beyond that threshold, Expected Shortfall (CVaR) averages a {cvar_pct:.1f}% loss ({sym}{cvar_loss:,.2f})."
-    prob_sentence = f" Approximately {prob_loss_pct:.1f}% of simulated paths finish below starting capital." if prob_loss_pct is not None else ""
+        extra_tail = (
+            f" Beyond that threshold, Expected Shortfall (CVaR) averages a "
+            f"{cvar_pct:.1f}% loss ({sym}{cvar_loss:,.2f})."
+        )
+    prob_sentence = (
+        f" Approximately {prob_loss_pct:.1f}% of simulated paths finish below starting capital."
+        if prob_loss_pct is not None
+        else ""
+    )
 
     if var_loss_pct <= 0:
         risk_band = "low historical downside relative to the modeled drift"
@@ -174,12 +187,14 @@ def get_algorithmic_advice(
         risk_band = "elevated downside risk relative to expected reward"
 
     return (
-        f"Over {horizon.lower()}, the simulation projects an average value of {sym}{expected_value:,.2f} "
-        f"({expected_return_pct:+.1f}% vs {sym}{initial_investment:,.2f}) for {', '.join(tickers)}. "
-        f"At {confidence:.0f}% confidence, Value at Risk (VaR) is a loss of {sym}{max(0.0, var_loss):,.2f} "
-        f"({var_loss_pct:.1f}%), corresponding to a projected floor value of {sym}{floor_value:,.2f}.{extra_tail}{prob_sentence}\n\n"
-        f"Overall this reflects {risk_band}. These simulations are statistical projections from historical "
-        f"returns and model assumptions — not guarantees or investment advice."
+        f"Over {horizon.lower()}, the simulation projects an average value of "
+        f"{sym}{expected_value:,.2f} ({expected_return_pct:+.1f}% vs "
+        f"{sym}{initial_investment:,.2f}) for {', '.join(tickers)}. "
+        f"At {confidence:.0f}% confidence, Value at Risk (VaR) is a loss of "
+        f"{sym}{max(0.0, var_loss):,.2f} ({var_loss_pct:.1f}%), corresponding to a projected "
+        f"floor value of {sym}{floor_value:,.2f}.{extra_tail}{prob_sentence}\n\n"
+        f"Overall this reflects {risk_band}. These simulations are statistical projections "
+        f"from historical returns and model assumptions — not guarantees or investment advice."
     )
 
 
@@ -203,20 +218,33 @@ def get_advice_with_metadata(
     sym = _currency_symbol(currency)
     horizon = format_horizon(num_days)
     var_loss_pct = (var_loss / initial_investment) * 100.0 if initial_investment > 0 else 0.0
-    cvar_line = f"{confidence:.0f}% Expected Shortfall (CVaR Loss): {sym}{cvar_loss:,.2f}" if cvar_loss is not None else ""
-    vol_line = f"Annualized Portfolio Volatility: {annualized_volatility_pct:.1f}%" if annualized_volatility_pct is not None else ""
-    prob_line = f"Probability of Finishing Below Initial Capital: {prob_loss_pct:.1f}%" if prob_loss_pct is not None else ""
+    cvar_line = (
+        f"{confidence:.0f}% Expected Shortfall (CVaR Loss): {sym}{cvar_loss:,.2f}"
+        if cvar_loss is not None
+        else ""
+    )
+    vol_line = (
+        f"Annualized Portfolio Volatility: {annualized_volatility_pct:.1f}%"
+        if annualized_volatility_pct is not None
+        else ""
+    )
+    prob_line = (
+        f"Probability of Finishing Below Initial Capital: {prob_loss_pct:.1f}%"
+        if prob_loss_pct is not None
+        else ""
+    )
 
     prompt = (
         "You are an objective quantitative risk analyst summarizing a Monte Carlo simulation. "
-        "Do NOT give buy/sell recommendations. Use plain text only (no markdown headings or bolding), "
-        "in 2 concise paragraphs totaling under 110 words.\n\n"
+        "Do NOT give buy/sell recommendations. Use plain text only (no markdown headings or "
+        "bolding), in 2 concise paragraphs totaling under 110 words.\n\n"
         f"Holdings: {', '.join(tickers)}\n"
         f"Horizon: {horizon}\n"
         f"Return Model: {model}\n"
         f"Initial Investment: {sym}{initial_investment:,.2f}\n"
         f"Expected (Mean) Terminal Value: {sym}{expected_value:,.2f}\n"
-        f"{confidence:.0f}% VaR Loss (Max Expected Loss at Confidence): {sym}{var_loss:,.2f} ({var_loss_pct:.1f}%)\n"
+        f"{confidence:.0f}% VaR Loss (Max Expected Loss): {sym}{var_loss:,.2f} "
+        f"({var_loss_pct:.1f}%)\n"
         f"{confidence:.0f}% Projected Floor Value: {sym}{floor_value:,.2f}\n"
         f"{cvar_line}\n{vol_line}\n{prob_line}\n\n"
         "Explain what the VaR loss versus floor value means relative to expected return, "
@@ -234,12 +262,18 @@ def get_advice_with_metadata(
         try:
             text = _call_groq_text(
                 prompt,
-                system_prompt="You are an objective quantitative risk educator. Plain text only, under 110 words.",
+                system_prompt=(
+                    "You are an objective quantitative risk educator. "
+                    "Plain text only, under 110 words."
+                ),
                 json_mode=False,
             )
             return {"advice": text, "provider_used": "groq", "model_used": settings.groq_model}
         except Exception as exc:
-            logger.warning("Groq advice failed (%s); falling back to algorithmic summary", type(exc).__name__)
+            logger.warning(
+                "Groq advice failed (%s); falling back to algorithmic summary",
+                type(exc).__name__,
+            )
 
     return {
         "advice": get_algorithmic_advice(
@@ -320,24 +354,40 @@ def get_algorithmic_ideas(market_data: dict[str, dict[str, Any]]) -> dict[str, A
         tech_summary = (
             f"Multi-factor score {score:+.1f}/100 ({regime}). Wilder RSI(14) is {rsi:.1f}, "
             f"price sits {trend_txt} SMA(50), MACD is {macd_txt} its signal line, "
-            f"ADX(14) is {adx:.1f}, and 20d realized volatility ranks at the {hv_pct:.0f}th percentile."
+            f"ADX(14) is {adx:.1f}, and 20d realized volatility ranks at the "
+            f"{hv_pct:.0f}th percentile."
         )
 
         if earnings_warn:
             opt_mech = "Defined-Risk Spread / Wait Post-Earnings"
-            opt_rat = f"{earnings_warn} Historically, short-dated options experience elevated implied-volatility crush after announcements."
+            opt_rat = (
+                f"{earnings_warn} Historically, short-dated options experience elevated "
+                "implied-volatility crush after announcements."
+            )
         elif hv_pct >= 75:
             opt_mech = "Defined-Risk Credit / Volatility Spread Study"
-            opt_rat = "Realized volatility sits near the top of its 1-year range, making option premiums relatively expensive compared with calm regimes."
+            opt_rat = (
+                "Realized volatility sits near the top of its 1-year range, making option "
+                "premiums relatively expensive compared with calm regimes."
+            )
         elif score >= 35 and adx >= 20:
             opt_mech = "Bull Call Debit Spread (Educational Study)"
-            opt_rat = "Upward trend and momentum align; debit spreads cap theta decay and defined downside compared with naked long options."
+            opt_rat = (
+                "Upward trend and momentum align; debit spreads cap theta decay and defined "
+                "downside compared with naked long options."
+            )
         elif score <= -35 and adx >= 20:
             opt_mech = "Bear Put Debit Spread (Educational Study)"
-            opt_rat = "Downward trend and negative momentum align; debit spreads express downside sensitivity while capping cost."
+            opt_rat = (
+                "Downward trend and negative momentum align; debit spreads express downside "
+                "sensitivity while capping cost."
+            )
         else:
             opt_mech = "Range-Bound / Iron Condor Mechanics Study"
-            opt_rat = "Mixed or low-ADX directional signals favor studying defined-risk neutral structures or waiting for trend confirmation."
+            opt_rat = (
+                "Mixed or low-ADX directional signals favor studying defined-risk neutral "
+                "structures or waiting for trend confirmation."
+            )
 
         item = TradeInsightItem(
             regime_label=regime,
@@ -365,10 +415,22 @@ def _validate_llm_ideas(raw_json: str, expected_tickers: list[str]) -> dict[str,
             raise ValueError(f"Missing structured entry for {ticker}")
         try:
             item = TradeInsightItem(
-                regime_label=str(entry.get("regime_label") or entry.get("stock_rating") or "Neutral / Range-Bound"),
-                technical_summary=str(entry.get("technical_summary") or entry.get("stock_thesis") or ""),
-                options_mechanic=str(entry.get("options_mechanic") or entry.get("options_strategy") or "Study defined-risk mechanics"),
-                options_rationale=str(entry.get("options_rationale") or entry.get("options_thesis") or ""),
+                regime_label=str(
+                    entry.get("regime_label")
+                    or entry.get("stock_rating")
+                    or "Neutral / Range-Bound"
+                ),
+                technical_summary=str(
+                    entry.get("technical_summary") or entry.get("stock_thesis") or ""
+                ),
+                options_mechanic=str(
+                    entry.get("options_mechanic")
+                    or entry.get("options_strategy")
+                    or "Study defined-risk mechanics"
+                ),
+                options_rationale=str(
+                    entry.get("options_rationale") or entry.get("options_thesis") or ""
+                ),
             )
         except ValidationError as exc:
             raise ValueError(f"Invalid schema for {ticker}: {exc}") from exc
@@ -381,7 +443,7 @@ def _validate_llm_ideas(raw_json: str, expected_tickers: list[str]) -> dict[str,
 
 
 def generate_trade_ideas(market_data: dict[str, dict[str, Any]]) -> dict[str, Any]:
-    """Generate educational technical regime summaries using Gemini -> Groq -> Algorithmic waterfall."""
+    """Generate educational regime summaries via Gemini -> Groq -> Algorithmic waterfall."""
     if not market_data:
         return {"disclaimer": EDUCATIONAL_DISCLAIMER, "provider_used": "algorithmic"}
 
@@ -390,16 +452,21 @@ def generate_trade_ideas(market_data: dict[str, dict[str, Any]]) -> dict[str, An
     tickers = list(safe_data.keys())
 
     prompt = (
-        "You are an objective quantitative market educator summarizing technical indicator snapshots. "
-        "Do NOT output imperative Buy/Sell investment advice. Instead classify each ticker into an "
-        "educational regime label from: 'Bullish Momentum', 'Constructive / Pullback Watch', "
-        "'Neutral / Range-Bound', 'Cautious / Weakness', or 'Bearish Pressure'.\n\n"
+        "You are an objective quantitative market educator summarizing technical indicator "
+        "snapshots. Do NOT output imperative Buy/Sell investment advice. Instead classify each "
+        "ticker into an educational regime label from: 'Bullish Momentum', "
+        "'Constructive / Pullback Watch', 'Neutral / Range-Bound', 'Cautious / Weakness', "
+        "or 'Bearish Pressure'.\n\n"
         f"Sanitized Market Metrics:\n{json.dumps(safe_data, indent=2)}\n\n"
         "Return ONLY valid JSON where each ticker key maps to an object with exact keys:\n"
         '- "regime_label": one of the five labels above\n'
-        '- "technical_summary": 2 objective sentences grounded strictly in the provided RSI, MACD, SMA, ADX, volatility, and earnings metrics\n'
-        '- "options_mechanic": an educational defined-risk options concept to study (e.g., "Bull Call Spread Study", "Iron Condor Study", "Avoid Short-Dated Options Pre-Earnings")\n'
-        '- "options_rationale": 1 concise sentence tying the concept to volatility percentile, trend strength, or earnings proximity.'
+        '- "technical_summary": 2 objective sentences grounded strictly in the provided '
+        "RSI, MACD, SMA, ADX, volatility, and earnings metrics\n"
+        '- "options_mechanic": an educational defined-risk options concept to study '
+        '(e.g., "Bull Call Spread Study", "Iron Condor Study", '
+        '"Avoid Short-Dated Options Pre-Earnings")\n'
+        '- "options_rationale": 1 concise sentence tying the concept to volatility '
+        "percentile, trend strength, or earnings proximity."
     )
 
     if settings.gemini_api_key:
@@ -410,13 +477,18 @@ def generate_trade_ideas(market_data: dict[str, dict[str, Any]]) -> dict[str, An
             validated["model_used"] = settings.gemini_model
             return validated
         except Exception as exc:
-            logger.warning("Gemini trade narration failed (%s); falling back to Groq", type(exc).__name__)
+            logger.warning(
+                "Gemini trade narration failed (%s); falling back to Groq",
+                type(exc).__name__,
+            )
 
     if settings.groq_api_key:
         try:
             raw = _call_groq_text(
                 prompt,
-                system_prompt="You are an objective quantitative educator that outputs only valid JSON.",
+                system_prompt=(
+                    "You are an objective quantitative educator that outputs only valid JSON."
+                ),
                 json_mode=True,
             )
             validated = _validate_llm_ideas(raw, tickers)
@@ -424,6 +496,9 @@ def generate_trade_ideas(market_data: dict[str, dict[str, Any]]) -> dict[str, An
             validated["model_used"] = settings.groq_model
             return validated
         except Exception as exc:
-            logger.warning("Groq trade narration failed (%s); falling back to algorithmic engine", type(exc).__name__)
+            logger.warning(
+                "Groq trade narration failed (%s); falling back to algorithmic engine",
+                type(exc).__name__,
+            )
 
     return get_algorithmic_ideas(market_data)

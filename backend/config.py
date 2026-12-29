@@ -37,15 +37,26 @@ def _parse_float(value: str | None, default: float) -> float:
 
 def _parse_origins(raw: str | None) -> list[str]:
     if not raw or not raw.strip():
-        return [
+        origins = [
             "http://localhost:8001",
             "http://127.0.0.1:8001",
             "http://localhost:3000",
             "http://127.0.0.1:3000",
         ]
-    origins = [o.strip().rstrip("/") for o in raw.split(",") if o.strip()]
+    else:
+        origins = [o.strip().rstrip("/") for o in raw.split(",") if o.strip() and o.strip() != "*"]
+
+    # Auto-allow Vercel production & preview deployment origins when running on Vercel.
+    for env_key in ("VERCEL_PROJECT_PRODUCTION_URL", "VERCEL_URL"):
+        host = os.getenv(env_key, "").strip().removeprefix("https://").removeprefix("http://")
+        host = host.rstrip("/")
+        if host:
+            candidate = f"https://{host}"
+            if candidate not in origins:
+                origins.append(candidate)
+
     # Never combine wildcard '*' with allow_credentials=True.
-    return [o for o in origins if o != "*"]
+    return origins
 
 
 @dataclass(frozen=True)

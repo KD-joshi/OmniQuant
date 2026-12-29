@@ -29,7 +29,9 @@ class SimulationRequest(BaseModel):
     var_percentile: float = Field(default=5.0, gt=0.0, lt=50.0)
     model: Literal["gbm", "student_t", "bootstrap"] = "gbm"
     drift_model: Literal["shrinkage", "historical", "risk_free"] = "shrinkage"
-    rebalance_mode: Literal["buy_and_hold", "rebalanced_monthly", "rebalanced_daily"] = "buy_and_hold"
+    rebalance_mode: Literal[
+        "buy_and_hold", "rebalanced_monthly", "rebalanced_daily"
+    ] = "buy_and_hold"
     risk_free_rate: float | None = Field(default=None, ge=-0.05, le=0.25)
     seed: int | None = Field(default=None, ge=0, le=2_147_483_647)
     antithetic: bool = True

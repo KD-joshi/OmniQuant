@@ -1,13 +1,14 @@
-"""Pluggable market data provider with caching, parallelism, FX normalization, and calendar alignment."""
+"""Pluggable market data provider with caching, parallelism, FX, and calendar alignment."""
 
 from __future__ import annotations
 
 import logging
 import math
 from abc import ABC, abstractmethod
-from concurrent.futures import ThreadPoolExecutor, TimeoutError as FuturesTimeoutError, as_completed
+from concurrent.futures import ThreadPoolExecutor, as_completed
+from concurrent.futures import TimeoutError as FuturesTimeoutError
 from dataclasses import dataclass, field
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 import numpy as np
@@ -75,7 +76,13 @@ def _serialize_df(df: pd.DataFrame) -> dict[str, Any]:
     return {
         "index": [d.strftime("%Y-%m-%d") for d in df.index],
         "columns": list(df.columns),
-        "data": [[None if (v is None or (isinstance(v, float) and not math.isfinite(v))) else float(v) for v in row] for row in df.to_numpy()],
+        "data": [
+            [
+                None if (v is None or (isinstance(v, float) and not math.isfinite(v))) else float(v)
+                for v in row
+            ]
+            for row in df.to_numpy()
+        ],
     }
 
 
@@ -135,7 +142,7 @@ class YFinanceProvider(MarketDataProvider):
         self._cache = cache if cache is not None else get_cache()
 
     def _download_single(self, symbol: str, calendar_days: int) -> pd.DataFrame:
-        end_date = datetime.now(timezone.utc).date() + timedelta(days=1)
+        end_date = datetime.now(UTC).date() + timedelta(days=1)
         start_date = end_date - timedelta(days=calendar_days)
         raw = yf.download(
             symbol,
@@ -150,18 +157,25 @@ class YFinanceProvider(MarketDataProvider):
     def _resolve_currency(self, symbol: str) -> str:
         inferred = infer_currency_from_ticker(symbol)
         # Suffix-qualified symbols are unambiguous; avoid extra network calls.
-        if symbol.upper().endswith((".NS", ".BO", ".L", ".PA", ".DE", ".T", ".HK", ".TO", "-USD", "-INR", "-EUR")):
+        qualified_suffixes = (
+            ".NS", ".BO", ".L", ".PA", ".DE", ".T", ".HK", ".TO", "-USD", "-INR", "-EUR",
+        )
+        if symbol.upper().endswith(qualified_suffixes):
             return inferred
         if symbol.upper().startswith(("^NSE", "^BSE", "^CNX")):
             return "INR"
         try:
             fast = getattr(yf.Ticker(symbol), "fast_info", None)
             if fast is not None:
-                cur = fast.get("currency") if hasattr(fast, "get") else getattr(fast, "currency", None)
+                cur = (
+                    fast.get("currency")
+                    if hasattr(fast, "get")
+                    else getattr(fast, "currency", None)
+                )
                 if isinstance(cur, str) and len(cur) == 3:
                     return cur.upper()
-        except Exception:
-            pass
+        except Exception as exc:
+            logger.debug("fast_info currency lookup failed for %s: %s", symbol, type(exc).__name__)
         return inferred
 
     def fetch_history(
@@ -186,7 +200,9 @@ class YFinanceProvider(MarketDataProvider):
 
         # Extra calendar buffer for weekends, holidays, and indicator warmup
         calendar_days = int(lookback_days * 1.65) + 45
-        has_explicit_qualifier = any(ch in req for ch in (".", "^", "=")) or req.endswith(CRYPTO_SUFFIXES)
+        has_explicit_qualifier = (
+            any(ch in req for ch in (".", "^", "=")) or req.endswith(CRYPTO_SUFFIXES)
+        )
 
         candidates: list[tuple[str, str | None]] = []
         if has_explicit_qualifier:
@@ -194,8 +210,14 @@ class YFinanceProvider(MarketDataProvider):
             if req.endswith(".NS"):
                 candidates.append((req[:-3], f"'{req}' unavailable; fell back to '{req[:-3]}'."))
         elif prefer_nse and get_symbol_master().is_known_nse_symbol(req):
-            candidates.append((f"{req}.NS", f"Resolved bare ticker '{req}' to NSE symbol '{req}.NS' (INR)."))
-            candidates.append((req, f"'{req}.NS' unavailable; resolved '{req}' on US/global listing."))
+            candidates.append((
+                f"{req}.NS",
+                f"Resolved bare ticker '{req}' to NSE symbol '{req}.NS' (INR).",
+            ))
+            candidates.append((
+                req,
+                f"'{req}.NS' unavailable; resolved '{req}' on US/global listing.",
+            ))
         else:
             if req in CROSS_LISTED_BASE_SYMBOLS:
                 candidates.append((
@@ -229,7 +251,9 @@ class YFinanceProvider(MarketDataProvider):
                 break
 
         if chosen_df.empty:
-            raise ValueError(f"Could not fetch historical market data for '{req}'. Verify the ticker symbol.")
+            raise ValueError(
+                f"Could not fetch historical market data for '{req}'. Verify the ticker symbol."
+            )
 
         currency = self._resolve_currency(chosen_symbol)
         # Keep only slightly more than lookback_days if longer (useful for SMA/ATR warmup)
@@ -347,7 +371,11 @@ class YFinanceProvider(MarketDataProvider):
         except Exception:
             next_date = None
 
-        self._cache.set(cache_key, {"date": next_date}, ttl_seconds=get_settings().market_cache_ttl_eod_seconds)
+        self._cache.set(
+            cache_key,
+            {"date": next_date},
+            ttl_seconds=get_settings().market_cache_ttl_eod_seconds,
+        )
         return next_date
 
     def fetch_option_chain(self, ticker: str, expiry: str | None = None) -> dict[str, Any]:
@@ -368,7 +396,15 @@ class YFinanceProvider(MarketDataProvider):
         def _clean_chain_rows(df: pd.DataFrame, max_rows: int = 40) -> list[dict[str, Any]]:
             if df is None or df.empty:
                 return []
-            cols = ["strike", "lastPrice", "bid", "ask", "impliedVolatility", "volume", "openInterest"]
+            cols = [
+                "strike",
+                "lastPrice",
+                "bid",
+                "ask",
+                "impliedVolatility",
+                "volume",
+                "openInterest",
+            ]
             rows: list[dict[str, Any]] = []
             for _, row in df.head(max_rows).iterrows():
                 item: dict[str, Any] = {}
@@ -418,7 +454,8 @@ def align_and_convert_prices(
     trading_days_per_year = 365 if all_crypto else 252
     if any(crypto_flags) and not all_crypto:
         warnings.append(
-            "Portfolio mixes 24/7 crypto and equity calendars; crypto prices are aligned to equity trading days (252/yr)."
+            "Portfolio mixes 24/7 crypto and equity calendars; "
+            "crypto prices are aligned to equity trading days (252/yr)."
         )
 
     for req_ticker, hist in histories.items():
@@ -457,7 +494,8 @@ def align_and_convert_prices(
 
     if len(prices) < 60:
         warnings.append(
-            f"Only {len(prices)} overlapping trading days available (e.g. recent listing); risk estimates have wider uncertainty."
+            f"Only {len(prices)} overlapping trading days available (e.g. recent listing); "
+            "risk estimates have wider uncertainty."
         )
 
     latest_date = prices.index[-1].strftime("%Y-%m-%d")

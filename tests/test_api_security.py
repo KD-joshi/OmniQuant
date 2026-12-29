@@ -13,7 +13,11 @@ from fastapi.testclient import TestClient
 from backend.cache import get_rate_limiter
 from backend.config import get_settings
 from backend.data_provider import TickerHistory
-from backend.llm_advisor import get_advice_with_metadata, get_algorithmic_advice, get_algorithmic_ideas
+from backend.llm_advisor import (
+    get_advice_with_metadata,
+    get_algorithmic_advice,
+    get_algorithmic_ideas,
+)
 from backend.main import app
 
 
@@ -42,7 +46,10 @@ class TestApiSecurityAndFlows(unittest.TestCase):
         self.assertIn("text/html", resp.headers.get("content-type", ""))
         self.assertEqual(resp.headers.get("x-content-type-options"), "nosniff")
         self.assertEqual(resp.headers.get("x-frame-options"), "DENY")
-        self.assertIn("script-src 'self' https://cdn.jsdelivr.net", resp.headers.get("content-security-policy", ""))
+        self.assertIn(
+            "script-src 'self' https://cdn.jsdelivr.net",
+            resp.headers.get("content-security-policy", ""),
+        )
         self.assertIn("x-request-id", resp.headers)
 
     def test_health_and_ready_endpoints(self) -> None:
@@ -106,7 +113,11 @@ class TestApiSecurityAndFlows(unittest.TestCase):
         self.assertIn("floor_value", data)
         self.assertIn("cvar_loss", data)
         self.assertNotIn("advice", data)  # Decoupled!
-        self.assertAlmostEqual(data["var_loss"] + data["floor_value"], data["initial_investment"], places=4)
+        self.assertAlmostEqual(
+            data["var_loss"] + data["floor_value"],
+            data["initial_investment"],
+            places=4,
+        )
 
     def test_options_and_iv_and_strategy_endpoints(self) -> None:
         hist = _make_hist("RELIANCE.NS", "INR")
@@ -150,7 +161,7 @@ class TestApiSecurityAndFlows(unittest.TestCase):
             self.assertEqual(len(strat_resp.json()["legs"]), 4)
 
     def test_inverted_var_bug_is_fixed(self) -> None:
-        # Catastrophic 85% crash (var_loss = 85,000, floor_value = 15,000) MUST NOT say "acceptable risk"!
+        # Catastrophic 85% crash (var_loss=85k, floor=15k) MUST NOT say "acceptable risk"!
         crash_text = get_algorithmic_advice(
             tickers=["RISKY"],
             initial_investment=100_000.0,
@@ -180,18 +191,40 @@ class TestApiSecurityAndFlows(unittest.TestCase):
         self.assertIn("moderate downside risk", mild_text.lower())
 
     def test_llm_waterfall_respects_gemini_api_key_and_falls_back(self) -> None:
-        with patch.dict(os.environ, {"GEMINI_API_KEY": "fake-gem", "GOOGLE_API_KEY": "", "GROQ_API_KEY": "fake-groq"}, clear=False):
+        env = {
+            "GEMINI_API_KEY": "fake-gem",
+            "GOOGLE_API_KEY": "",
+            "GROQ_API_KEY": "fake-groq",
+        }
+        with patch.dict(os.environ, env, clear=False):
             get_settings.cache_clear()
             self.assertEqual(get_settings().gemini_api_key, "fake-gem")
             with patch("backend.llm_advisor._call_gemini_text", side_effect=RuntimeError("boom")):
-                with patch("backend.llm_advisor._call_groq_text", return_value="Groq summary text."):
+                with patch(
+                    "backend.llm_advisor._call_groq_text",
+                    return_value="Groq summary text.",
+                ):
                     res = get_advice_with_metadata(
-                        ["AAPL"], 10_000.0, 11_000.0, 8_500.0, 1_500.0, 5.0, num_days=252, currency="USD"
+                        ["AAPL"],
+                        10_000.0,
+                        11_000.0,
+                        8_500.0,
+                        1_500.0,
+                        5.0,
+                        num_days=252,
+                        currency="USD",
                     )
                     self.assertEqual(res["provider_used"], "groq")
                 with patch("backend.llm_advisor._call_groq_text", side_effect=RuntimeError("down")):
                     res2 = get_advice_with_metadata(
-                        ["AAPL"], 10_000.0, 11_000.0, 8_500.0, 1_500.0, 5.0, num_days=252, currency="USD"
+                        ["AAPL"],
+                        10_000.0,
+                        11_000.0,
+                        8_500.0,
+                        1_500.0,
+                        5.0,
+                        num_days=252,
+                        currency="USD",
                     )
                     self.assertEqual(res2["provider_used"], "algorithmic")
         get_settings.cache_clear()
@@ -215,7 +248,10 @@ class TestApiSecurityAndFlows(unittest.TestCase):
 
     def test_symbols_resolve_endpoint(self) -> None:
         resp = self.client.post("/api/symbols/resolve", json={
-            "items": [{"raw": "Reliance Industries", "isin": "INE002A01018"}, {"raw": "Mahindra & Mahindra"}],
+            "items": [
+                {"raw": "Reliance Industries", "isin": "INE002A01018"},
+                {"raw": "Mahindra & Mahindra"},
+            ],
             "prefer_indian": True,
         })
         self.assertEqual(resp.status_code, 200)

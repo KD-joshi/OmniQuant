@@ -1,4 +1,4 @@
-"""Derivatives pricing engine: Black-Scholes-Merton, CRR American Binomial, IV solver, and multi-leg strategies."""
+"""Derivatives engine: BSM, CRR American Binomial, IV solver, and multi-leg strategies."""
 
 from __future__ import annotations
 
@@ -21,7 +21,14 @@ def _validate_inputs(S: float, K: float, T: float, sigma: float) -> None:
         raise ValueError("Volatility sigma must be a finite non-negative number.")
 
 
-def _d1_d2(S: float, K: float, T: float, r: float, sigma: float, q: float = 0.0) -> tuple[float, float]:
+def _d1_d2(
+    S: float,
+    K: float,
+    T: float,
+    r: float,
+    sigma: float,
+    q: float = 0.0,
+) -> tuple[float, float]:
     sqrt_t = math.sqrt(T)
     d1 = (math.log(S / K) + (r - q + 0.5 * sigma * sigma) * T) / (sigma * sqrt_t)
     d2 = d1 - sigma * sqrt_t
@@ -143,7 +150,12 @@ def calculate_greeks(
     # 2nd-order Greeks
     vanna = (-disc_q * pdf_d1 * d2 / sigma) / 100.0
     vomma = (vega * d1 * d2 / sigma) / 100.0
-    common_charm = disc_q * pdf_d1 * (2.0 * (r - q) * T - d2 * sigma * sqrt_t) / (2.0 * T * sigma * sqrt_t)
+    common_charm = (
+        disc_q
+        * pdf_d1
+        * (2.0 * (r - q) * T - d2 * sigma * sqrt_t)
+        / (2.0 * T * sigma * sqrt_t)
+    )
     # Change in Delta per passing calendar day (-dDelta / dT / 365)
     call_charm = (q * disc_q * nd1 - common_charm) / 365.0
     put_charm = (-q * disc_q * nmd1 - common_charm) / 365.0
@@ -216,7 +228,7 @@ def binomial_american_price(
     stock = S * (u ** (n - j)) * (d ** j)
     values = np.maximum(0.0, stock - K) if opt == "call" else np.maximum(0.0, K - stock)
 
-    for step in range(n - 1, -1, -1):
+    for _step in range(n - 1, -1, -1):
         values = disc * (p * values[:-1] + one_minus_p * values[1:])
         stock = stock[:-1] / u
         intrinsic = np.maximum(0.0, stock - K) if opt == "call" else np.maximum(0.0, K - stock)
@@ -307,7 +319,8 @@ def solve_implied_volatility(
 
     if market_price < lower - 1e-6 or market_price > upper + 1e-6:
         raise ValueError(
-            f"Market price {market_price:.4f} violates no-arbitrage bounds [{lower:.4f}, {upper:.4f}]."
+            f"Market price {market_price:.4f} violates no-arbitrage bounds "
+            f"[{lower:.4f}, {upper:.4f}]."
         )
 
     def objective(sigma: float) -> float:
@@ -481,7 +494,12 @@ def preset_strategy_legs(preset: str, S: float, step: float | None = None) -> li
         ]
     if p == "iron_condor":
         return [
-            {"option_type": "put", "side": "long", "strike": max(0.5 * step, atm - 2 * step), "qty": 1},
+            {
+                "option_type": "put",
+                "side": "long",
+                "strike": max(0.5 * step, atm - 2 * step),
+                "qty": 1,
+            },
             {"option_type": "put", "side": "short", "strike": max(step, atm - step), "qty": 1},
             {"option_type": "call", "side": "short", "strike": atm + step, "qty": 1},
             {"option_type": "call", "side": "long", "strike": atm + 2 * step, "qty": 1},
@@ -504,17 +522,18 @@ def evaluate_strategy(
     legs: list[dict[str, Any]],
     q: float = 0.0,
 ) -> dict[str, Any]:
-    """Price a multi-leg options strategy with net P&L, net Greeks, breakevens, and max profit/loss."""
+    """Price a multi-leg strategy with net P&L, net Greeks, breakevens, and max profit/loss."""
     if not legs:
         raise ValueError("Strategy must include at least one leg.")
 
-    priced_legs = []
+    priced_legs: list[dict[str, Any]] = []
     strikes = [float(leg["strike"]) for leg in legs if leg.get("option_type") != "stock"]
     min_k = min([S] + strikes)
     max_k = max([S] + strikes)
     s_grid = np.linspace(max(0.01, min_k * 0.65), max_k * 1.35, 121)
 
     total_cost = 0.0
+    net_upside_slope = 0.0
     net_greeks = {k: 0.0 for k in ("delta", "gamma", "theta", "vega", "rho")}
     pnl_current = np.zeros_like(s_grid)
     pnl_expiry = np.zeros_like(s_grid)
@@ -529,6 +548,7 @@ def evaluate_strategy(
         if opt_type == "stock":
             entry = float(leg.get("premium_override") or S)
             total_cost += sign * qty * entry
+            net_upside_slope += sign * qty
             net_greeks["delta"] += sign * qty
             pnl_current += sign * qty * (s_grid - entry)
             pnl_expiry += sign * qty * (s_grid - entry)
@@ -543,7 +563,11 @@ def evaluate_strategy(
 
         c_p, p_p = black_scholes_pricing(S, strike, T, r, sigma, q)
         theo_price = c_p if opt_type == "call" else p_p
-        entry = float(leg["premium_override"]) if leg.get("premium_override") is not None else theo_price
+        entry = (
+            float(leg["premium_override"])
+            if leg.get("premium_override") is not None
+            else theo_price
+        )
         g = calculate_greeks(S, strike, T, r, sigma, q)[opt_type]
 
         total_cost += sign * qty * entry
@@ -554,9 +578,15 @@ def evaluate_strategy(
             black_scholes_pricing(float(sv), strike, T, r, sigma, q)[0 if opt_type == "call" else 1]
             for sv in s_grid
         ])
-        leg_exp = np.maximum(0.0, s_grid - strike) if opt_type == "call" else np.maximum(0.0, strike - s_grid)
+        leg_exp = (
+            np.maximum(0.0, s_grid - strike)
+            if opt_type == "call"
+            else np.maximum(0.0, strike - s_grid)
+        )
         pnl_current += sign * qty * (leg_cur - entry)
         pnl_expiry += sign * qty * (leg_exp - entry)
+        if opt_type == "call":
+            net_upside_slope += sign * qty
 
         priced_legs.append({
             "option_type": opt_type,
@@ -567,11 +597,6 @@ def evaluate_strategy(
         })
 
     # Detect unbounded upside/downside slope
-    net_upside_slope = sum(
-        (1.0 if leg["side"] == "long" else -1.0) * float(leg["qty"])
-        for leg in priced_legs
-        if leg["option_type"] in ("call", "stock")
-    )
     unlimited_profit = net_upside_slope > 1e-9
     unlimited_loss = net_upside_slope < -1e-9
 

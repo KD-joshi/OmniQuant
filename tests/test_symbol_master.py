@@ -12,21 +12,33 @@ class TestSymbolMaster(unittest.TestCase):
         self.master = get_symbol_master()
 
     def test_isin_resolution_for_groww(self) -> None:
-        res = self.master.resolve(raw="Unknown Broker Label", isin="INE101A01026", prefer_indian=True)
+        res = self.master.resolve(
+            raw="Unknown Broker Label",
+            isin="INE101A01026",
+            prefer_indian=True,
+        )
         self.assertEqual(res["resolved"], "M&M.NS")
         self.assertEqual(res["method"], "isin")
 
     def test_company_name_and_aliases(self) -> None:
-        self.assertEqual(self.master.resolve(raw="Mahindra & Mahindra Ltd", prefer_indian=True)["resolved"], "M&M.NS")
-        self.assertEqual(self.master.resolve(raw="Trent Limited", prefer_indian=True)["resolved"], "TRENT.NS")
-        self.assertEqual(self.master.resolve(raw="Zomato", prefer_indian=True)["resolved"], "ETERNAL.NS")
-        self.assertEqual(self.master.resolve(raw="UltraTech Cement", prefer_indian=True)["resolved"], "ULTRACEMCO.NS")
+        m = self.master
+        self.assertEqual(
+            m.resolve(raw="Mahindra & Mahindra Ltd", prefer_indian=True)["resolved"],
+            "M&M.NS",
+        )
+        self.assertEqual(m.resolve(raw="Trent Limited", prefer_indian=True)["resolved"], "TRENT.NS")
+        self.assertEqual(m.resolve(raw="Zomato", prefer_indian=True)["resolved"], "ETERNAL.NS")
+        self.assertEqual(
+            m.resolve(raw="UltraTech Cement", prefer_indian=True)["resolved"],
+            "ULTRACEMCO.NS",
+        )
 
     def test_explicit_and_prefix_symbols(self) -> None:
-        self.assertEqual(self.master.resolve(raw="AAPL", prefer_indian=False)["resolved"], "AAPL")
-        self.assertEqual(self.master.resolve(raw="NSE:TCS", prefer_indian=True)["resolved"], "TCS.NS")
-        self.assertEqual(self.master.resolve(raw="BSE:INFY", prefer_indian=True)["resolved"], "INFY.BO")
-        self.assertEqual(self.master.resolve(raw="BTC-USD", prefer_indian=False)["resolved"], "BTC-USD")
+        m = self.master
+        self.assertEqual(m.resolve(raw="AAPL", prefer_indian=False)["resolved"], "AAPL")
+        self.assertEqual(m.resolve(raw="NSE:TCS", prefer_indian=True)["resolved"], "TCS.NS")
+        self.assertEqual(m.resolve(raw="BSE:INFY", prefer_indian=True)["resolved"], "INFY.BO")
+        self.assertEqual(m.resolve(raw="BTC-USD", prefer_indian=False)["resolved"], "BTC-USD")
 
 
 if __name__ == "__main__":

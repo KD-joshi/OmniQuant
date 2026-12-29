@@ -79,7 +79,12 @@ class InMemoryTTLCache(CacheBackend):
 class UpstashRedisCache(CacheBackend):
     """Serverless-friendly Upstash Redis REST cache (falls back cleanly on transient errors)."""
 
-    def __init__(self, rest_url: str, rest_token: str, fallback: CacheBackend | None = None) -> None:
+    def __init__(
+        self,
+        rest_url: str,
+        rest_token: str,
+        fallback: CacheBackend | None = None,
+    ) -> None:
         self._url = rest_url.rstrip("/")
         self._headers = {"Authorization": f"Bearer {rest_token}"}
         self._fallback = fallback or InMemoryTTLCache()
@@ -92,7 +97,10 @@ class UpstashRedisCache(CacheBackend):
                 resp.raise_for_status()
                 return resp.json().get("result")
         except Exception as exc:
-            logger.warning("Upstash Redis command failed (%s); using fallback cache", type(exc).__name__)
+            logger.warning(
+                "Upstash Redis command failed (%s); using fallback cache",
+                type(exc).__name__,
+            )
             return None
 
     def get(self, key: str) -> Any | None:
@@ -190,7 +198,10 @@ class SlidingWindowRateLimiter:
                     return False, retry_after
                 return True, 0
         except Exception as exc:
-            logger.warning("Upstash rate limiter failed (%s); using in-memory limiter", type(exc).__name__)
+            logger.warning(
+                "Upstash rate limiter failed (%s); using in-memory limiter",
+                type(exc).__name__,
+            )
             return None, 0
 
     def reset(self) -> None:

@@ -1,4 +1,4 @@
-"""Structured JSON logging, security headers, correlation IDs, rate limiting, and NaN sanitization."""
+"""Structured JSON logging, security headers, request IDs, rate limiting, and NaN sanitization."""
 
 from __future__ import annotations
 
@@ -7,7 +7,7 @@ import logging
 import math
 import time
 import uuid
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from typing import Any
 
 from fastapi import HTTPException, Request, Response
@@ -35,7 +35,7 @@ class JsonLogFormatter(logging.Formatter):
 
     def format(self, record: logging.LogRecord) -> str:
         payload: dict[str, Any] = {
-            "ts": datetime.now(timezone.utc).isoformat(),
+            "ts": datetime.now(UTC).isoformat(),
             "level": record.levelname,
             "logger": record.name,
             "message": record.getMessage(),
@@ -105,7 +105,11 @@ class RequestContextAndSecurityMiddleware(BaseHTTPMiddleware):
 
 def enforce_rate_limit(request: Request, bucket: str, limit_per_minute: int) -> None:
     ip = get_client_ip(request)
-    allowed, retry_after = get_rate_limiter().allow(f"{bucket}:{ip}", limit=limit_per_minute, window_seconds=60)
+    allowed, retry_after = get_rate_limiter().allow(
+        f"{bucket}:{ip}",
+        limit=limit_per_minute,
+        window_seconds=60,
+    )
     if not allowed:
         raise HTTPException(
             status_code=429,
@@ -115,7 +119,7 @@ def enforce_rate_limit(request: Request, bucket: str, limit_per_minute: int) -> 
 
 
 def sanitize_for_json(value: Any) -> Any:
-    """Recursively replace non-finite floats (NaN, Inf, -Inf) with None to guarantee RFC-valid JSON."""
+    """Recursively replace non-finite floats (NaN, Inf, -Inf) with None for valid JSON."""
     if isinstance(value, bool) or value is None:
         return value
     if isinstance(value, float):

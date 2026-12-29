@@ -274,7 +274,10 @@ class SymbolMaster:
             logger.info("Loaded %d symbols from NSE EQUITY_L.csv", loaded)
             return loaded > 0
         except Exception as exc:
-            logger.warning("Could not refresh NSE EQUITY_L.csv (%s); using built-in master", type(exc).__name__)
+            logger.warning(
+                "Could not refresh NSE EQUITY_L.csv (%s); using built-in master",
+                type(exc).__name__,
+            )
             return False
 
     def resolve(

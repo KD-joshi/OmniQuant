@@ -1,0 +1,11 @@
+tests/
+examples/
+assets/
+docs/
+.github/
+Dockerfile
+docker-compose.yml
+README.md
+.env.example
+__pycache__/
+*.py[cod]

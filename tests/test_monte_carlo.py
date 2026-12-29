@@ -8,7 +8,7 @@ import unittest
 import numpy as np
 import pandas as pd
 
-from backend.data_provider import MarketDataProvider, TickerHistory, align_and_convert_prices
+from backend.data_provider import MarketDataProvider, TickerHistory
 from backend.monte_carlo import (
     _simulate_from_prices,
     calculate_var,
@@ -25,11 +25,18 @@ class _FakeProvider(MarketDataProvider):
         self._histories = histories
         self._fx = fx if fx is not None else pd.Series(dtype=float)
 
-    def fetch_history(self, ticker: str, lookback_days: int = 252, prefer_nse: bool = False) -> TickerHistory:
+    def fetch_history(
+        self,
+        ticker: str,
+        lookback_days: int = 252,
+        prefer_nse: bool = False,
+    ) -> TickerHistory:
         return self._histories[ticker]
 
     def fetch_many(self, tickers: list[str], lookback_days: int = 252, prefer_nse: bool = False):
-        return {t: self._histories[t] for t in tickers if t in self._histories}, [t for t in tickers if t not in self._histories]
+        found = {t: self._histories[t] for t in tickers if t in self._histories}
+        missing = [t for t in tickers if t not in self._histories]
+        return found, missing
 
     def fetch_fx_series(self, base: str, quote: str, lookback_days: int = 252) -> pd.Series:
         return self._fx
@@ -124,7 +131,8 @@ class TestMonteCarloEngine(unittest.TestCase):
         n_days = 252
         idx = pd.bdate_range("2024-01-01", periods=n_days + 1)
         alt = np.where(np.arange(n_days) % 2 == 0, 0.01, -0.009)  # mean = 0.0005/day
-        prices = pd.DataFrame({"X": 100.0 * np.exp(np.concatenate([[0.0], np.cumsum(alt)]))}, index=idx)
+        series = 100.0 * np.exp(np.concatenate([[0.0], np.cumsum(alt)]))
+        prices = pd.DataFrame({"X": series}, index=idx)
         log_r = np.log(prices["X"] / prices["X"].shift(1)).dropna()
         mu_d = float(log_r.mean())
         var_d = float(log_r.var(ddof=1))
@@ -137,15 +145,30 @@ class TestMonteCarloEngine(unittest.TestCase):
             model="gbm", drift_model="historical", antithetic=True, seed=99,
         )
         rel_err = abs(res["expected_value"] - expected_closed) / expected_closed
-        self.assertLess(rel_err, 0.02, f"Simulated {res['expected_value']:.2f} vs closed {expected_closed:.2f}")
+        msg = f"Simulated {res['expected_value']:.2f} vs closed {expected_closed:.2f}"
+        self.assertLess(rel_err, 0.02, msg)
 
     def test_single_asset_buy_hold_equals_rebalanced(self) -> None:
         prices = _synthetic_prices(["ONLY"], n_days=150)
         bh = _simulate_from_prices(
-            prices, ["ONLY"], np.array([1.0]), 50_000.0, 400, 60, rebalance_mode="buy_and_hold", seed=77
+            prices,
+            ["ONLY"],
+            np.array([1.0]),
+            50_000.0,
+            400,
+            60,
+            rebalance_mode="buy_and_hold",
+            seed=77,
         )
         rb = _simulate_from_prices(
-            prices, ["ONLY"], np.array([1.0]), 50_000.0, 400, 60, rebalance_mode="rebalanced_daily", seed=77
+            prices,
+            ["ONLY"],
+            np.array([1.0]),
+            50_000.0,
+            400,
+            60,
+            rebalance_mode="rebalanced_daily",
+            seed=77,
         )
         self.assertAlmostEqual(bh["expected_value"], rb["expected_value"], places=6)
         self.assertAlmostEqual(bh["var_loss"], rb["var_loss"], places=6)

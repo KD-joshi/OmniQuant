@@ -62,13 +62,17 @@ class TestOptionsPricing(unittest.TestCase):
         # 2nd order Greeks
         gc_su = calculate_greeks(S, K, T, r, sigma + dsig, q)["call"]
         gc_sd = calculate_greeks(S, K, T, r, sigma - dsig, q)["call"]
-        self.assertAlmostEqual(g["call"]["vanna"], ((gc_su["delta"] - gc_sd["delta"]) / (2 * dsig)) / 100.0, places=5)
-        self.assertAlmostEqual(g["call"]["vomma"], ((gc_su["vega"] - gc_sd["vega"]) / (2 * dsig)) / 100.0, places=5)
+        fd_vanna = ((gc_su["delta"] - gc_sd["delta"]) / (2 * dsig)) / 100.0
+        fd_vomma = ((gc_su["vega"] - gc_sd["vega"]) / (2 * dsig)) / 100.0
+        self.assertAlmostEqual(g["call"]["vanna"], fd_vanna, places=5)
+        self.assertAlmostEqual(g["call"]["vomma"], fd_vomma, places=5)
 
         gc_tm = calculate_greeks(S, K, T - dt, r, sigma, q)["call"]
         gp_tm = calculate_greeks(S, K, T - dt, r, sigma, q)["put"]
-        self.assertAlmostEqual(g["call"]["charm"], (gc_tm["delta"] - g["call"]["delta"]) / (dt * 365.0), places=5)
-        self.assertAlmostEqual(g["put"]["charm"], (gp_tm["delta"] - g["put"]["delta"]) / (dt * 365.0), places=5)
+        fd_c_charm = (gc_tm["delta"] - g["call"]["delta"]) / (dt * 365.0)
+        fd_p_charm = (gp_tm["delta"] - g["put"]["delta"]) / (dt * 365.0)
+        self.assertAlmostEqual(g["call"]["charm"], fd_c_charm, places=5)
+        self.assertAlmostEqual(g["put"]["charm"], fd_p_charm, places=5)
 
     def test_edge_cases_no_nan_and_validation(self) -> None:
         # sigma=0

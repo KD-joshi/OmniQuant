@@ -3,7 +3,8 @@
 from __future__ import annotations
 
 import logging
-from datetime import datetime, timezone
+import os
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -87,7 +88,10 @@ def _safe_json(payload: dict[str, Any]) -> JSONResponse:
     return JSONResponse(content=sanitize_for_json(payload))
 
 
-def _load_spot_and_vol(ticker: str, prefer_nse: bool = False) -> tuple[float, float, str, str, list[str], str]:
+def _load_spot_and_vol(
+    ticker: str,
+    prefer_nse: bool = False,
+) -> tuple[float, float, str, str, list[str], str]:
     prov = get_market_data_provider()
     hist = prov.fetch_history(ticker, lookback_days=252, prefer_nse=prefer_nse)
     close = hist.df["Close"].astype(float)
@@ -96,7 +100,8 @@ def _load_spot_and_vol(ticker: str, prefer_nse: bool = False) -> tuple[float, fl
     sigma = float(log_rets.std(ddof=1) * np.sqrt(252.0)) if len(log_rets) > 1 else 0.25
     if not np.isfinite(sigma) or sigma <= 0:
         sigma = 0.25
-    return spot, sigma, hist.resolved_ticker, hist.currency, hist.warnings, hist.df.index[-1].strftime("%Y-%m-%d")
+    last_ts = hist.df.index[-1].strftime("%Y-%m-%d")
+    return spot, sigma, hist.resolved_ticker, hist.currency, hist.warnings, last_ts
 
 
 @app.exception_handler(Exception)
@@ -127,7 +132,7 @@ async def health() -> dict[str, Any]:
     return {
         "status": "ok",
         "version": settings.app_version,
-        "timestamp": datetime.now(timezone.utc).isoformat(),
+        "timestamp": datetime.now(UTC).isoformat(),
     }
 
 
@@ -145,7 +150,7 @@ async def ready() -> dict[str, Any]:
             "gemini": settings.gemini_model,
             "groq": settings.groq_model,
         },
-        "timestamp": datetime.now(timezone.utc).isoformat(),
+        "timestamp": datetime.now(UTC).isoformat(),
     }
 
 
@@ -187,8 +192,16 @@ def simulate(req: SimulationRequest, request: Request) -> JSONResponse:
     except ValueError as exc:
         raise _error_response(request, 400, "invalid_simulation_input", str(exc)) from exc
     except Exception as exc:
-        logger.exception("simulate_failed", extra={"request_id": getattr(request.state, "request_id", "unknown")})
-        raise _error_response(request, 502, "market_data_error", "Unable to complete portfolio simulation right now.") from exc
+        logger.exception(
+            "simulate_failed",
+            extra={"request_id": getattr(request.state, "request_id", "unknown")},
+        )
+        raise _error_response(
+            request,
+            502,
+            "market_data_error",
+            "Unable to complete portfolio simulation right now.",
+        ) from exc
 
 
 @app.post("/api/advise")
@@ -235,14 +248,22 @@ def advise_stream(req: AdviceRequest, request: Request) -> StreamingResponse:
 
 @app.post("/api/options")
 def calculate_options(req: OptionsRequest, request: Request) -> JSONResponse:
-    """Black-Scholes-Merton & CRR Binomial American options pricing with 1st/2nd-order Greeks & Net P&L."""
+    """BSM & CRR American options pricing with 1st/2nd-order Greeks & Net P&L."""
     enforce_rate_limit(request, "options", settings.rate_limit_per_minute)
     try:
         spot, hist_sigma, resolved_ticker, currency, warnings, data_ts = _load_spot_and_vol(
             req.ticker, prefer_nse=req.prefer_nse
         )
-        sigma = float(req.volatility_override) if req.volatility_override is not None else hist_sigma
-        r = float(req.risk_free_rate) if req.risk_free_rate is not None else settings.default_risk_free_rate(currency)
+        sigma = (
+            float(req.volatility_override)
+            if req.volatility_override is not None
+            else hist_sigma
+        )
+        r = (
+            float(req.risk_free_rate)
+            if req.risk_free_rate is not None
+            else settings.default_risk_free_rate(currency)
+        )
         q = float(req.dividend_yield)
         T = req.days_to_expiry / 365.0
         K = float(req.strike_price)
@@ -263,7 +284,8 @@ def calculate_options(req: OptionsRequest, request: Request) -> JSONResponse:
             greeks = calculate_greeks(spot, K, T, r, sigma, q)
             if inferred_style == "american":
                 warnings.append(
-                    f"'{resolved_ticker}' typically lists American-style options; European BSM omits early-exercise value."
+                    f"'{resolved_ticker}' typically lists American-style options; "
+                    "European BSM omits early-exercise value."
                 )
 
         pop = probability_of_profit(spot, K, T, r, sigma, call_price, put_price, q)
@@ -279,7 +301,9 @@ def calculate_options(req: OptionsRequest, request: Request) -> JSONResponse:
             "current_price": spot,
             "calculated_volatility": sigma,
             "historical_volatility": hist_sigma,
-            "volatility_source": "override" if req.volatility_override is not None else "historical_log_return",
+            "volatility_source": (
+                "override" if req.volatility_override is not None else "historical_log_return"
+            ),
             "risk_free_rate_used": r,
             "dividend_yield_used": q,
             "call_price": call_price,
@@ -299,8 +323,16 @@ def calculate_options(req: OptionsRequest, request: Request) -> JSONResponse:
     except ValueError as exc:
         raise _error_response(request, 400, "invalid_options_input", str(exc)) from exc
     except Exception as exc:
-        logger.exception("options_failed", extra={"request_id": getattr(request.state, "request_id", "unknown")})
-        raise _error_response(request, 502, "options_error", "Unable to price option contract right now.") from exc
+        logger.exception(
+            "options_failed",
+            extra={"request_id": getattr(request.state, "request_id", "unknown")},
+        )
+        raise _error_response(
+            request,
+            502,
+            "options_error",
+            "Unable to price option contract right now.",
+        ) from exc
 
 
 @app.post("/api/options/iv")
@@ -311,8 +343,16 @@ def calculate_implied_volatility(req: ImpliedVolRequest, request: Request) -> JS
         spot, _, resolved_ticker, currency, warnings, data_ts = _load_spot_and_vol(
             req.ticker, prefer_nse=req.prefer_nse
         )
-        r = float(req.risk_free_rate) if req.risk_free_rate is not None else settings.default_risk_free_rate(currency)
-        style = infer_option_style(resolved_ticker) if req.option_style == "auto" else req.option_style
+        r = (
+            float(req.risk_free_rate)
+            if req.risk_free_rate is not None
+            else settings.default_risk_free_rate(currency)
+        )
+        style = (
+            infer_option_style(resolved_ticker)
+            if req.option_style == "auto"
+            else req.option_style
+        )
         T = req.days_to_expiry / 365.0
         iv = solve_implied_volatility(
             market_price=req.market_price,
@@ -338,20 +378,36 @@ def calculate_implied_volatility(req: ImpliedVolRequest, request: Request) -> JS
     except ValueError as exc:
         raise _error_response(request, 400, "invalid_iv_input", str(exc)) from exc
     except Exception as exc:
-        logger.exception("iv_failed", extra={"request_id": getattr(request.state, "request_id", "unknown")})
-        raise _error_response(request, 502, "iv_error", "Unable to solve implied volatility right now.") from exc
+        logger.exception(
+            "iv_failed",
+            extra={"request_id": getattr(request.state, "request_id", "unknown")},
+        )
+        raise _error_response(
+            request,
+            502,
+            "iv_error",
+            "Unable to solve implied volatility right now.",
+        ) from exc
 
 
 @app.post("/api/options/strategy")
 def calculate_options_strategy(req: OptionsStrategyRequest, request: Request) -> JSONResponse:
-    """Evaluate a multi-leg options strategy (Iron Condor, Bull Call Spread, Straddle, or custom)."""
+    """Evaluate a multi-leg options strategy (preset or custom legs)."""
     enforce_rate_limit(request, "options", settings.rate_limit_per_minute)
     try:
         spot, hist_sigma, resolved_ticker, currency, warnings, data_ts = _load_spot_and_vol(
             req.ticker, prefer_nse=req.prefer_nse
         )
-        sigma = float(req.volatility_override) if req.volatility_override is not None else hist_sigma
-        r = float(req.risk_free_rate) if req.risk_free_rate is not None else settings.default_risk_free_rate(currency)
+        sigma = (
+            float(req.volatility_override)
+            if req.volatility_override is not None
+            else hist_sigma
+        )
+        r = (
+            float(req.risk_free_rate)
+            if req.risk_free_rate is not None
+            else settings.default_risk_free_rate(currency)
+        )
         T = req.days_to_expiry / 365.0
 
         if req.preset == "custom":
@@ -376,8 +432,16 @@ def calculate_options_strategy(req: OptionsStrategyRequest, request: Request) ->
     except ValueError as exc:
         raise _error_response(request, 400, "invalid_strategy_input", str(exc)) from exc
     except Exception as exc:
-        logger.exception("strategy_failed", extra={"request_id": getattr(request.state, "request_id", "unknown")})
-        raise _error_response(request, 502, "strategy_error", "Unable to evaluate options strategy right now.") from exc
+        logger.exception(
+            "strategy_failed",
+            extra={"request_id": getattr(request.state, "request_id", "unknown")},
+        )
+        raise _error_response(
+            request,
+            502,
+            "strategy_error",
+            "Unable to evaluate options strategy right now.",
+        ) from exc
 
 
 @app.get("/api/options/chain/{ticker}")
@@ -394,8 +458,16 @@ def get_option_chain(ticker: str, request: Request, expiry: str | None = None) -
     except ValueError as exc:
         raise _error_response(request, 404, "option_chain_unavailable", str(exc)) from exc
     except Exception as exc:
-        logger.warning("option_chain_failed", extra={"request_id": getattr(request.state, "request_id", "unknown")})
-        raise _error_response(request, 502, "option_chain_error", "Option chain unavailable right now.") from exc
+        logger.warning(
+            "option_chain_failed",
+            extra={"request_id": getattr(request.state, "request_id", "unknown")},
+        )
+        raise _error_response(
+            request,
+            502,
+            "option_chain_error",
+            "Option chain unavailable right now.",
+        ) from exc
 
 
 @app.post("/api/trade_ideas")
@@ -420,8 +492,16 @@ def get_trade_ideas(req: TradeIdeasRequest, request: Request) -> JSONResponse:
     except ValueError as exc:
         raise _error_response(request, 400, "invalid_scan_input", str(exc)) from exc
     except Exception as exc:
-        logger.exception("scan_failed", extra={"request_id": getattr(request.state, "request_id", "unknown")})
-        raise _error_response(request, 502, "scan_error", "Unable to scan tickers right now.") from exc
+        logger.exception(
+            "scan_failed",
+            extra={"request_id": getattr(request.state, "request_id", "unknown")},
+        )
+        raise _error_response(
+            request,
+            502,
+            "scan_error",
+            "Unable to scan tickers right now.",
+        ) from exc
 
 
 @app.post("/api/trade_ideas/narrate")
@@ -430,12 +510,17 @@ def narrate_trade_ideas(req: NarrateIdeasRequest, request: Request) -> JSONRespo
     enforce_rate_limit(request, "ai", settings.rate_limit_ai_per_minute)
     subset = {t: req.market_data[t] for t in req.tickers if t in req.market_data}
     if not subset:
-        raise _error_response(request, 400, "missing_market_data", "No matching market data provided for narration.")
+        raise _error_response(
+            request,
+            400,
+            "missing_market_data",
+            "No matching market data provided for narration.",
+        )
     analysis = generate_trade_ideas(subset)
     return _safe_json({"ai_analysis": analysis, "disclaimer": EDUCATIONAL_DISCLAIMER})
 
 
 # Serve frontend statically for local dev and Docker (Vercel handles static files at the Edge).
 _FRONTEND_DIR = Path(__file__).resolve().parent.parent / "frontend"
-if settings.enable_local_static and _FRONTEND_DIR.is_dir():
+if settings.enable_local_static and not os.getenv("VERCEL") and _FRONTEND_DIR.is_dir():
     app.mount("/", StaticFiles(directory=str(_FRONTEND_DIR), html=True), name="frontend")

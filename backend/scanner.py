@@ -1,10 +1,10 @@
-"""Quantitative technical screener with Wilder RSI, ATR, Bollinger, ADX, Beta, HV Percentile, and multi-factor scoring."""
+"""Technical screener with Wilder RSI, ATR, Bollinger, ADX, Beta, HV Percentile, and scoring."""
 
 from __future__ import annotations
 
 import logging
 import math
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from typing import Any
 
 import numpy as np
@@ -18,7 +18,7 @@ logger = logging.getLogger("omniquant.scanner")
 def calculate_rsi(prices: pd.Series, periods: int = 14) -> pd.Series:
     """
     Wilder's smoothed Relative Strength Index (RSI) — matches TradingView/Zerodha.
-    Safely handles flat price series (50.0) and monotonic rallies/selloffs (100.0 / 0.0) without NaN.
+    Handles flat series (50.0) and monotonic rallies/selloffs (100.0 / 0.0) without NaN.
     """
     s = prices.astype(float)
     delta = s.diff()
@@ -117,12 +117,17 @@ def calculate_adx(df: pd.DataFrame, periods: int = 14) -> float:
     plus_dm = up_move.where((up_move > down_move) & (up_move > 0), 0.0)
     minus_dm = down_move.where((down_move > up_move) & (down_move > 0), 0.0)
 
-    tr = pd.concat([high - low, (high - prev_close).abs(), (low - prev_close).abs()], axis=1).max(axis=1)
+    tr = pd.concat(
+        [high - low, (high - prev_close).abs(), (low - prev_close).abs()],
+        axis=1,
+    ).max(axis=1)
     atr = tr.ewm(alpha=1.0 / periods, min_periods=periods, adjust=False).mean()
     atr_safe = atr.replace(0.0, np.nan)
 
-    plus_di = 100.0 * (plus_dm.ewm(alpha=1.0 / periods, min_periods=periods, adjust=False).mean() / atr_safe)
-    minus_di = 100.0 * (minus_dm.ewm(alpha=1.0 / periods, min_periods=periods, adjust=False).mean() / atr_safe)
+    plus_avg = plus_dm.ewm(alpha=1.0 / periods, min_periods=periods, adjust=False).mean()
+    minus_avg = minus_dm.ewm(alpha=1.0 / periods, min_periods=periods, adjust=False).mean()
+    plus_di = 100.0 * (plus_avg / atr_safe)
+    minus_di = 100.0 * (minus_avg / atr_safe)
     di_sum = (plus_di + minus_di).replace(0.0, np.nan)
     dx = 100.0 * ((plus_di - minus_di).abs() / di_sum)
     dx = dx.fillna(0.0)
@@ -165,7 +170,8 @@ def score_technical_regime(metrics: dict[str, Any]) -> dict[str, Any]:
     sma_20 = float(metrics.get("sma_20", price))
     sma_50 = float(metrics.get("sma_50", price))
     rsi = float(metrics.get("rsi_14", 50.0))
-    macd_hist = float(metrics.get("macd_hist", metrics.get("macd", 0.0) - metrics.get("macd_signal", 0.0)))
+    default_hist = float(metrics.get("macd", 0.0)) - float(metrics.get("macd_signal", 0.0))
+    macd_hist = float(metrics.get("macd_hist", default_hist))
     pct_b = float(metrics.get("bb_pct_b", 0.5))
     adx = float(metrics.get("adx_14", 20.0))
     vol_z = float(metrics.get("volume_zscore", 0.0))
@@ -305,12 +311,15 @@ def _compute_ticker_metrics(
     if earnings_date:
         try:
             ed = datetime.strptime(earnings_date, "%Y-%m-%d").date()
-            today = datetime.now(timezone.utc).date()
+            today = datetime.now(UTC).date()
             delta_days = (ed - today).days
             if 0 <= delta_days <= 45:
                 days_to_earnings = delta_days
                 if delta_days <= 14:
-                    earnings_warning = f"Earnings expected in {delta_days} day(s) ({earnings_date}) — elevated IV crush risk."
+                    earnings_warning = (
+                        f"Earnings expected in {delta_days} day(s) ({earnings_date}) "
+                        "— elevated IV crush risk."
+                    )
         except ValueError:
             pass
 
@@ -378,14 +387,14 @@ def scan_market(
         try:
             in_hist = prov.fetch_history("^NSEI", lookback_days=260)
             bench_rets["INR"] = in_hist.df["Close"].astype(float).pct_change().dropna()
-        except Exception:
-            pass
+        except Exception as exc:
+            logger.debug("India benchmark fetch failed: %s", type(exc).__name__)
     if need_us_bench:
         try:
             us_hist = prov.fetch_history("SPY", lookback_days=260)
             bench_rets["USD"] = us_hist.df["Close"].astype(float).pct_change().dropna()
-        except Exception:
-            pass
+        except Exception as exc:
+            logger.debug("US benchmark fetch failed: %s", type(exc).__name__)
 
     results: dict[str, dict[str, Any]] = {}
     for req_ticker, hist in histories.items():
