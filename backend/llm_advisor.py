@@ -150,11 +150,12 @@ def _call_groq_text(prompt: str, system_prompt: str, json_mode: bool = False) ->
         "model": settings.groq_model,
         "temperature": 0.3,
     }
+    if "gpt-oss" in settings.groq_model.lower():
+        # Per Groq docs, gpt-oss models reject reasoning_format; use include_reasoning instead.
+        kwargs["include_reasoning"] = False
+        kwargs["reasoning_effort"] = "low"
     if json_mode:
         kwargs["response_format"] = {"type": "json_object"}
-        # Reasoning models (e.g. openai/gpt-oss-20b) must not emit raw <think> tags in JSON mode.
-        if "gpt-oss" in settings.groq_model.lower():
-            kwargs["extra_body"] = {"reasoning_format": "hidden"}
     completion = client.chat.completions.create(**kwargs)
     text = completion.choices[0].message.content if completion.choices else None
     if not text:
