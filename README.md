@@ -27,7 +27,7 @@ A quantitative suite for portfolio risk modeling, derivatives pricing, and techn
 
 ## Tech Stack
 - **Backend:** Python 3.12, FastAPI, Pydantic v2, NumPy, Pandas, SciPy, yfinance, httpx
-- **AI Narration (Optional):** `google-genai` SDK (`gemini-3.8-flash`) → Groq (`llama-3.1-8b-instant`) → deterministic algorithmic engine
+- **AI Narration (Optional):** `google-genai` SDK (`gemini-helium` → `gemini-4-hydrogen`) → Groq (`openai/gpt-oss-20b`) → deterministic algorithmic engine
 - **Frontend:** Zero-build ES6 modular JavaScript (`frontend/js/`), Chart.js (pinned v4.4.4), strict DOM-safe rendering (no unsafe `innerHTML`), CSP headers
 - **Packaging & Deployment:** `pyproject.toml`, Vercel (`vercel.json` modern rewrites + headers), Docker / `docker-compose.yml`, GitHub Actions CI
 

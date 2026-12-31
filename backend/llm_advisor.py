@@ -80,7 +80,11 @@ def _sanitize_market_data_for_prompt(
     return sanitized
 
 
-def _call_gemini_text(prompt: str, json_mode: bool = False) -> str:
+def _call_gemini_text(
+    prompt: str,
+    json_mode: bool = False,
+    model_name: str | None = None,
+) -> str:
     """Invoke Gemini via the official google-genai SDK (replaces deprecated google-generativeai)."""
     settings = get_settings()
     api_key = settings.gemini_api_key
@@ -90,20 +94,29 @@ def _call_gemini_text(prompt: str, json_mode: bool = False) -> str:
     from google import genai
     from google.genai import types
 
+    target_model = (model_name or settings.gemini_model).strip()
     timeout_ms = int(settings.llm_timeout_seconds * 1000)
     client = genai.Client(
         api_key=api_key,
         http_options=types.HttpOptions(timeout=timeout_ms),
     )
-    cfg = (
-        types.GenerateContentConfig(response_mime_type="application/json")
-        if json_mode
-        else types.GenerateContentConfig(temperature=0.3)
-    )
+
+    cfg_kwargs: dict[str, Any] = {}
+    if json_mode:
+        cfg_kwargs["response_mime_type"] = "application/json"
+    else:
+        cfg_kwargs["temperature"] = 0.3
+
+    lower_model = target_model.lower()
+    if "helium" in lower_model:
+        cfg_kwargs["thinking_config"] = types.ThinkingConfig(thinking_level="minimal")
+    elif "hydrogen" in lower_model:
+        cfg_kwargs["thinking_config"] = types.ThinkingConfig(thinking_level="low")
+
     response = client.models.generate_content(
-        model=settings.gemini_model,
+        model=target_model,
         contents=prompt,
-        config=cfg,
+        config=types.GenerateContentConfig(**cfg_kwargs),
     )
     text = getattr(response, "text", None)
     if not text:
@@ -111,8 +124,16 @@ def _call_gemini_text(prompt: str, json_mode: bool = False) -> str:
     return text.strip()
 
 
+def _gemini_model_chain() -> list[str]:
+    settings = get_settings()
+    chain = [settings.gemini_model]
+    if settings.gemini_fallback_model and settings.gemini_fallback_model != settings.gemini_model:
+        chain.append(settings.gemini_fallback_model)
+    return [m for m in chain if m]
+
+
 def _call_groq_text(prompt: str, system_prompt: str, json_mode: bool = False) -> str:
-    """Invoke Groq using an active configurable model (default: llama-3.1-8b-instant)."""
+    """Invoke Groq using an active configurable model (default: openai/gpt-oss-20b)."""
     settings = get_settings()
     api_key = settings.groq_api_key
     if not api_key:
@@ -131,6 +152,9 @@ def _call_groq_text(prompt: str, system_prompt: str, json_mode: bool = False) ->
     }
     if json_mode:
         kwargs["response_format"] = {"type": "json_object"}
+        # Reasoning models (e.g. openai/gpt-oss-20b) must not emit raw <think> tags in JSON mode.
+        if "gpt-oss" in settings.groq_model.lower():
+            kwargs["extra_body"] = {"reasoning_format": "hidden"}
     completion = client.chat.completions.create(**kwargs)
     text = completion.choices[0].message.content if completion.choices else None
     if not text:
@@ -252,11 +276,16 @@ def get_advice_with_metadata(
     )
 
     if settings.gemini_api_key:
-        try:
-            text = _call_gemini_text(prompt, json_mode=False)
-            return {"advice": text, "provider_used": "gemini", "model_used": settings.gemini_model}
-        except Exception as exc:
-            logger.warning("Gemini advice failed (%s); falling back to Groq", type(exc).__name__)
+        for model_name in _gemini_model_chain():
+            try:
+                text = _call_gemini_text(prompt, json_mode=False, model_name=model_name)
+                return {"advice": text, "provider_used": "gemini", "model_used": model_name}
+            except Exception as exc:
+                logger.warning(
+                    "Gemini advice (%s) failed (%s); trying next fallback",
+                    model_name,
+                    type(exc).__name__,
+                )
 
     if settings.groq_api_key:
         try:
@@ -470,17 +499,19 @@ def generate_trade_ideas(market_data: dict[str, dict[str, Any]]) -> dict[str, An
     )
 
     if settings.gemini_api_key:
-        try:
-            raw = _call_gemini_text(prompt, json_mode=True)
-            validated = _validate_llm_ideas(raw, tickers)
-            validated["provider_used"] = "gemini"
-            validated["model_used"] = settings.gemini_model
-            return validated
-        except Exception as exc:
-            logger.warning(
-                "Gemini trade narration failed (%s); falling back to Groq",
-                type(exc).__name__,
-            )
+        for model_name in _gemini_model_chain():
+            try:
+                raw = _call_gemini_text(prompt, json_mode=True, model_name=model_name)
+                validated = _validate_llm_ideas(raw, tickers)
+                validated["provider_used"] = "gemini"
+                validated["model_used"] = model_name
+                return validated
+            except Exception as exc:
+                logger.warning(
+                    "Gemini trade narration (%s) failed (%s); trying next fallback",
+                    model_name,
+                    type(exc).__name__,
+                )
 
     if settings.groq_api_key:
         try:

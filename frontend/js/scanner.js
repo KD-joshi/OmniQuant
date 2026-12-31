@@ -206,7 +206,12 @@ export function initScannerView(csvModalApi) {
                 body: JSON.stringify({ tickers: lastTickers, market_data: lastMarketData }),
             }, 22000);
             renderCards(lastTickers, lastMarketData, resp.ai_analysis, resp.disclaimer);
-            showToast(`AI narration loaded via ${resp.ai_analysis.provider_used}.`, 'success');
+            const provider = resp.ai_analysis.provider_used;
+            if (provider === 'algorithmic') {
+                showToast('AI providers timed out or were unavailable; showing algorithmic summary.', 'info');
+            } else {
+                showToast(`AI narration loaded via ${provider}.`, 'success');
+            }
         } catch (err) {
             if (err.isAbort) return;
             showToast(err.message, 'error');

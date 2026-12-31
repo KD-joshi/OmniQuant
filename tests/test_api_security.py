@@ -204,6 +204,24 @@ class TestApiSecurityAndFlows(unittest.TestCase):
         with patch.dict(os.environ, env, clear=False):
             get_settings.cache_clear()
             self.assertEqual(get_settings().gemini_api_key, "fake-gem")
+            # Primary gemini-helium fails -> falls back to gemini-4-hydrogen on same key
+            with patch(
+                "backend.llm_advisor._call_gemini_text",
+                side_effect=[RuntimeError("helium timeout"), "Hydrogen summary text."],
+            ) as mock_gem:
+                res_h = get_advice_with_metadata(
+                    ["AAPL"],
+                    10_000.0,
+                    11_000.0,
+                    8_500.0,
+                    1_500.0,
+                    5.0,
+                    num_days=252,
+                    currency="USD",
+                )
+                self.assertEqual(res_h["provider_used"], "gemini")
+                self.assertEqual(res_h["model_used"], "gemini-4-hydrogen")
+                self.assertEqual(mock_gem.call_count, 2)
             with patch("backend.llm_advisor._call_gemini_text", side_effect=RuntimeError("boom")):
                 with patch(
                     "backend.llm_advisor._call_groq_text",

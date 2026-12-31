@@ -147,6 +147,7 @@ async def ready() -> dict[str, Any]:
         },
         "models": {
             "gemini": settings.gemini_model,
+            "gemini_fallback": settings.gemini_fallback_model,
             "groq": settings.groq_model,
         },
         "timestamp": datetime.now(UTC).isoformat(),

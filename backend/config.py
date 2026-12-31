@@ -116,13 +116,16 @@ class Settings:
 
     # LLM settings
     gemini_model: str = field(
-        default_factory=lambda: os.getenv("GEMINI_MODEL", "gemini-3.8-flash").strip()
+        default_factory=lambda: os.getenv("GEMINI_MODEL", "gemini-helium").strip()
+    )
+    gemini_fallback_model: str = field(
+        default_factory=lambda: os.getenv("GEMINI_FALLBACK_MODEL", "gemini-4-hydrogen").strip()
     )
     groq_model: str = field(
-        default_factory=lambda: os.getenv("GROQ_MODEL", "llama-3.1-8b-instant").strip()
+        default_factory=lambda: os.getenv("GROQ_MODEL", "openai/gpt-oss-20b").strip()
     )
     llm_timeout_seconds: float = field(
-        default_factory=lambda: _parse_float(os.getenv("LLM_TIMEOUT_SECONDS"), 15.0)
+        default_factory=lambda: _parse_float(os.getenv("LLM_TIMEOUT_SECONDS"), 12.0)
     )
 
     @property
